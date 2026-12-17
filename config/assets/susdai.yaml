@@ -1,0 +1,34 @@
+# Controlled asset: sUSDai (USD.AI staked / yield-bearing exchange-rate token).
+#
+# SCOPE-ONLY. Give the klend reserve — Sentry derives everything else on-chain from it:
+# Scope account (3t4JZcue…), price chain [359,184] (sUSDai/USDai × USDai/USD), twap chain
+# [362,356], and the circuit-breaker threshold maxTwapDivergenceBps = 500 (5%). The pure
+# redemption rate it tracks for accrual is chain[0] = index 359 (sUSDai/USDai ≈ 1.1328).
+symbol: sUSDai
+reserve: 5vq24eGz45YWt4x8ub4eiJHU952UgFKpCTyW7rLb8wF2   # sUSDai reserve (sUSDai Market)
+mint: sUSDai6Y3GxysDEtA9BVcEFTaog6UZpYUVxJiMhAKYE       # Token-2022 — supply + mint-level lock state
+
+# Detector 1 — rr_accrual (high-water-mark on the pure RR):
+accrual_window_sec: 43200   # 12h — exit if the RR makes no new high within this (yield stalled)
+rr_drop_pct: 0.5            # exit if the RR falls ≥ this % below its high-water-mark (exploit/bad debt)
+
+# Detector 2 — breaker (Kamino's own spot-vs-TWAP check, threshold read on-chain = 500bps):
+breaker_margin_pct: 0       # 0 = exit exactly when Kamino trips; >0 = trip early for lead time
+
+min_consecutive_readings: 2 # confirm an RR drop/stall/supply breach across N reads before exit
+max_staleness_sec: 180      # a Scope reading older than this → degraded (matches klend maxAgePrice)
+
+# ── Token-track detectors (read the mint directly; confirm re-read uses SENTRY_RPC_URL_2) ──
+# Detector 1 — supply_anomaly (upper-side: a mint supply spike vs the moving average):
+supply_anomaly:
+  check_cadence_sec: 60      # token-track cadence
+  window_sec: 21600          # 6h moving-average window
+  deviation_pct: 20          # exit if supply/MA − 1 ≥ this % (range 20–25)
+  direction: increase        # upper-side only (a supply drop never exits); "both" also available
+
+# Detector 2 — token_lock_mint_state (the TOKEN ITSELF paused/locked at the mint level):
+lock_mint_state:
+  checks:
+    pausable_paused: true    # Token-2022 Pausable ext `paused == true` → Exit (verified: ext type 26)
+    # default_account_state_frozen: true   # (sUSDai has no DefaultAccountState ext)
+  simulate: {}               # DRY-RUN test override, e.g. { pausable_paused: true } to force the Exit path

@@ -1,0 +1,30 @@
+# Controlled asset: nOPAL (Nest BlackOpal Liquidstone II vault — yield-bearing RWA).
+#
+# SCOPE-ONLY. Derived on-chain from the reserve: Scope account (3t4JZcue…), price chain
+# [505] (nOPAL/USD, single index), twap chain [506]. NOTE: maxTwapDivergenceBps = 0 on-chain
+# → Kamino's TWAP circuit breaker is DISABLED for this reserve (is_twap_enabled == false),
+# so Detector 2 (breaker) is a no-op here — nOPAL relies on rr_accrual + the Squads
+# governance scanner. The accrual RR tracked is chain[0] = index 505 (nOPAL/USD ≈ 1.125).
+symbol: nOPAL
+reserve: nusghtnbEsKDW9xKfj2sUwHRrkkot9k8khtsVncQHsH    # nOPAL reserve (Plume Vaults Market)
+mint: GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq      # classic SPL — supply only (no mint-level lock)
+
+accrual_window_sec: 43200   # 12h — exit if the RR makes no new high within this
+rr_drop_pct: 0.5            # exit if the RR falls ≥ this % below its high-water-mark
+breaker_margin_pct: 0       # breaker is disabled on-chain (threshold 0) → no effect here
+min_consecutive_readings: 2
+max_staleness_sec: 180
+
+# ── Token-track detectors ──
+# Detector 1 — supply_anomaly (upper-side supply spike):
+supply_anomaly:
+  check_cadence_sec: 60
+  window_sec: 21600          # 6h
+  deviation_pct: 20
+  direction: increase
+# Detector 2 — token_lock_mint_state: nOPAL is classic SPL with NO mint-level lock capability
+# (no Token-2022 pause/default-account-state; any Nest "pause" lives on Plume, not on the Solana
+# mint — UNDETERMINABLE here). No checks enabled → detector reports "n/a" and never exits.
+lock_mint_state:
+  checks: {}
+  simulate: {}

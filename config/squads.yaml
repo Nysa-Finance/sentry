@@ -1,0 +1,14 @@
+# Squads v4 multisigs to scan for PENDING (proposed-but-not-executed) governance actions
+# that target your monitored Kamino markets. Plug in the example multisig to test live.
+# (Auto-discovery of the controlling multisig is a later step; for now, list it here.)
+poll_interval_sec: 5
+max_lookback: 10          # scan at most the last N transaction indices per multisig
+
+watch:
+  - multisig: 4RVvfLq4MkucsA4yHrG1oYmmWn5TT9MCw9TQQdA5D7Vn
+    label: USDY Market
+  - multisig: 7idEEVRidWrahZJhxXMqniDbV6ESj7ZjyLrigcMcEt6H
+    label: Maple Market
+  - multisig: Eth5FJMLkdbG6fpbCstoJ44vapa1BBdcyGsJ5ovsjDNU
+    label: USDai Market
+

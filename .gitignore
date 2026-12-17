@@ -1,0 +1,34 @@
+# Secrets & env
+.env
+.env.*
+!.env.example
+*.key
+*.keypair
+*.pem
+keys/
+secrets/
+
+# Node
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+npm-debug.log*
+.npm/
+
+# Local runtime data (SQLite, snapshot/event logs)
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Logs
+logs/
+*.log
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp

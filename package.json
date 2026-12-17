@@ -1,0 +1,30 @@
+{
+  "name": "sentry",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Sentry — read-only monitor for Kamino lending markets on Solana: auto-discovers reserves and admin/emergency authorities and watches six risk events.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "tsx src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@kamino-finance/klend-sdk": "^14.0.1",
+    "@solana/kit": "^8.3.0",
+    "pino": "^9.0.0",
+    "yaml": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "pino-pretty": "^11.3.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^2.1.0"
+  }
+}

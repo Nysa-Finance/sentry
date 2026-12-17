@@ -1,0 +1,49 @@
+# Sentry settings — thresholds, frequencies, and the only non-derivable per-asset inputs.
+# Everything else (reserves, markets, collateral mints, Scope feeds, vaults) is derived
+# on-chain from the vault address in .env (SENTRY_VAULT).
+
+frequencies:          # seconds
+  market_sec: 4       # Category 1 — market updates
+  price_sec: 8        # Category 2 — oracle / pricing (Scope)
+  counterparty_sec: 5 # Category 3 — counterparty / token controls
+  squads_sec: 15      # multisig pending-tx scanner (kept as-is)
+  reserve_refresh_sec: 600   # re-enumerate each market's full reserve set (catch new reserves)
+  heartbeat_sec: 60   # agent-health heartbeat
+
+universe:
+  min_collateral_ui: 1000   # drop dust/empty collateral reserves (deposited+borrowed < this, in token units)
+
+  # Pre-watch reserves the vault isn't allocated to yet. (Not needed — once the vault has a
+  # non-zero weight on a reserve it auto-derives. Add here only to watch BEFORE allocating.)
+  extra_reserves: []
+
+  # Restrict which collateral tokens are monitored (Cat 2/3) per market. Omitted market → all.
+  # KEPT for next week: when the vault allocates to the Maple Market (7 collateral reserves —
+  # PYUSD/USDS/CASH/USDG/…) it will auto-appear, and this scopes it to ONLY syrupUSDC.
+  collateral_allowlist:
+    6WEGfej9B9wjxRs6t4BYpb9iCXd8CpTpJ8fVSNzHCC5y:   # Maple Market
+      - AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj  # syrupUSDC mint
+
+market:
+  withdrawal_cap_residual_mult: 1.5   # Exit if residual cap capacity < mult × our position
+
+price:
+  rr_drop_pct: 3       # Exit if real RR ≤ expected RR × (1 − rr_drop_pct/100)
+  min_consecutive: 2   # price events need N consecutive readings
+  max_staleness_sec: 180
+  anchor_lookback_sec: 46800   # expected = rate(13h ago) × (1 + apy·Δt/365) — anchor is a PAST point
+  anchor_resolution_sec: 300   # keep one RR history sample per 5 min (compact series)
+
+counterparty:
+  supply_deviation_pct: 20   # Exit if mint supply ≥ MA × (1 + pct/100)  (INCREASE only)
+  supply_window_sec: 21600   # 6h moving-average window
+  supply_min_consecutive: 2
+
+# Per-collateral-token APY reference for the expected-RR projection (not derivable on-chain).
+# Keyed by mint. Omitted → apy_ref 0 (expected = anchor; still catches a 3% RR drop). Values
+# are decimals (0.1065 = 10.65%).
+apy_ref:
+  GArhnnDj3GYhmQeApKVXaRv4TQFwhPcs3SNF6FXsTeXq: 0.1065   # nOPAL (8–12% band)
+  sUSDai6Y3GxysDEtA9BVcEFTaog6UZpYUVxJiMhAKYE: 0.08      # sUSDai (approx; refine)
+  A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6: 0.05     # USDY (approx; refine)
+  AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj: 0.06     # syrupUSDC (Maple; approx, refine)

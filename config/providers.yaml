@@ -1,0 +1,14 @@
+# Asset-monitor settings. Sentry is SCOPE-ONLY — there are no external price APIs and no
+# API keys. Every price is read on-chain from Kamino Scope over the RPC in .env.
+poll_interval_sec: 5    # asset-track cadence — ~5s reaction (market track is 5s via SENTRY_POLL_MS)
+
+# Rotating per-asset log.
+log:
+  file: ./data/logs/assets.log
+  frequency: daily
+  max_size: 20m
+  keep: 14
+
+# Anomaly store (NDJSON append-only) + high-water-mark checkpoint.
+anomalies_path: ./data/anomalies.ndjson
+watermarks_path: ./data/watermarks.json
