@@ -6,7 +6,8 @@ frequencies:          # seconds
   market_sec: 4       # Category 1 — market updates
   price_sec: 8        # Category 2 — oracle / pricing (Scope)
   counterparty_sec: 5 # Category 3 — counterparty / token controls
-  squads_sec: 15      # multisig pending-tx scanner (kept as-is)
+  squads_sec: 4       # pending-governance scan — run at the MARKET cadence (it's the leading,
+                      # actionable counterpart to market_emergency: catch it while still queued)
   reserve_refresh_sec: 600   # re-enumerate each market's full reserve set (catch new reserves)
   heartbeat_sec: 60   # agent-health heartbeat
 
