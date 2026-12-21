@@ -13,7 +13,7 @@ SoT for the detectors.
 ## Derivation (`src/universe.ts`)
 Vault → `VaultState.vaultAllocationStrategy[]`: reserves with **`targetWeight > 0`** = our
 positions (exit targets = the base-token reserve in each market). Each reserve → its `lendingMarket`.
-Per market → **all reserves** (`getProgramAccounts`, startup + `reserve_refresh_sec` only; every
+Per market → **all reserves** (`getProgramAccounts`, startup + `reserve_refresh_sec` only — the whole universe is re-derived then, so new markets need no restart; every
 cycle is a single batched `getMultipleAccounts`). Collateral tokens = each market's non-base
 reserves with **size ≥ `min_collateral_ui`** (drops dust/zero-exposure) and a Scope feed.
 - **Live universe (vault `2Qxsj1…`, base USDC):** 3 markets — USDY (`F4uLsGZT…`, our reserve
@@ -37,7 +37,7 @@ reserves with **size ≥ `min_collateral_ui`** (drops dust/zero-exposure) and a 
    (TLV 26) / DefaultAccountState frozen (TLV 6) → Exit. `suspected_minting` = mint supply
    (`u64@36`) vs 6h MA, **increase only**, ≥20% → Exit. (`docs/suspected-minting-methodology.md`.)
 
-## Squads scanner — KEPT as-is (the only multisig tracker)
+## Squads scanner (the only multisig tracker)
 `src/squads.ts` + `src/squads-monitor.ts` + `config/squads.yaml`. Scans a watched multisig's queued
 `Proposal`/`VaultTransaction` accounts and flags a hostile klend instruction (e.g.
 `update_lending_market`/emergency_mode) touching a monitored market **before** it executes. This
@@ -47,6 +47,10 @@ IS the "market emergency not yet submitted via multisig" detection. Decode facts
 @8; Proposal `status`@48 (1 Active / 3 Approved); PDAs `["multisig",ms,"transaction",u64le(i)]`
 (+`"proposal"`); vault PDA `["multisig",ms,"vault",u8(i)]` → config takes the **multisig account**.
 **ALT resolution required** (real proposals reference klend via Address Lookup Tables).
+Every proposal that can still execute is read (Approved ones never expire, even stale); closed ones
+are remembered in memory. klend args: `update_lending_market` mode = u64, `update_reserve_config`
+mode = **u8** + `Vec<u8>` value; value 0 = switching off, not hostile. Plume Market's owner is a single
+wallet (no multisig, checked 2026-12-21): a pause there can't be seen in advance.
 **Needed input for production:** the governing multisig per monitored market (not derivable — the
 market admin is a vault PDA; the 162k-multisig reverse index is too heavy).
 
@@ -66,11 +70,11 @@ rotation (currently stdout → delegate to pm2/systemd/logrotate).
 ## Config & storage
 - `.env`: `SENTRY_VAULT`, `ALCHEMY_RPC_URL`, `SENTRY_RPC_URL_2` (= `solana.publicnode.com`; ISP
   blocks the `-rpc` variant), `SENTRY_MODE`, `SENTRY_SIGNER_PATH`, `SENTRY_KILL_SWITCH_FILE`,
-  `TELEGRAM_*`, `SENTRY_COMMITMENT` (finalized).
+  `TELEGRAM_*`, `SENTRY_COMMITMENT` (finalized), `SENTRY_STATUS_FILE` (`data/status.json`).
 - `config/sentry.yaml`: frequencies, thresholds, `min_collateral_ui`, per-mint `apy_ref`.
   `config/squads.yaml`: multisig watch list.
 - Disk: **anomalies only** → `data/anomalies.json` (pretty JSON indent 2) + `data/anchors.json` +
-  `data/supply-window.json`. Console = category lines (MARKET/PRICE FEEDS/TOKEN CONTROLS), TTY colors.
+  `data/supply-window.json` + `data/alerts.json` (open Telegram alerts). Console = category lines (MARKET/PRICE FEEDS/TOKEN CONTROLS), TTY colors.
 
 ## Architecture (lean)
 ```
@@ -83,9 +87,10 @@ src/scope.ts      readScopePrice (raw; value 0 ⇒ breaker tripped)
 src/token.ts      mint supply@36, Token-2022 Pausable(26)/DefaultAccountState(6), tokenAccountFrozen@108
 src/detectors/    expected-rr.ts, freeze.ts, supply.ts  (PURE; unit-tested)
 src/market-monitor.ts | price-monitor.ts | counterparty-monitor.ts   (the three loops)
-src/executor.ts   thin exit (modes, idempotent, kill switch) ; src/notifier.ts (log + Telegram)
+src/executor.ts   thin exit (modes, idempotent, kill switch) ; src/notifier.ts (Telegram transport) ; src/alerts.ts (start / 6h reminder / over, data/alerts.json)
 src/catlog.ts     3-category console lines ; src/anomaly-store.ts (pretty JSON) ; src/anchors.ts ; src/supply-store.ts
 src/squads.ts + squads-monitor.ts   pending-tx scanner (kept)
+src/status.ts     status.json for the public page (format in docs/EVENTS.md)
 src/index.ts      derive universe → market/price/counterparty/squads loops + shutdown/heartbeat/refresh
 ```
 Run: `npm start` / `npm start -- --once` / `npm test`. Deps: `@kamino-finance/klend-sdk`,

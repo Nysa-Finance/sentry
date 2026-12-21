@@ -20,6 +20,7 @@ export interface SentryConfig {
   mode: RunMode; // observe (default) | dry-run | live
   signerPath: string | null; // live only; keypair path, never in the repo
   killSwitchFile: string; // presence of this file halts all executions
+  statusFile: string; // last reading of every check, for the public page (src/status.ts)
   klendProgramId: string;
   telegram: { botToken: string; chatId: string } | null;
 }
@@ -59,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
     mode: parseMode(env.SENTRY_MODE),
     signerPath: env.SENTRY_SIGNER_PATH ?? null,
     killSwitchFile: env.SENTRY_KILL_SWITCH_FILE ?? "./data/KILL",
+    statusFile: env.SENTRY_STATUS_FILE ?? "./data/status.json",
     klendProgramId: env.SENTRY_KLEND_PROGRAM_ID ?? KLEND_PROGRAM_ID_DEFAULT,
     telegram,
   };
@@ -99,7 +101,6 @@ export function loadSettings(root = process.cwd()): Settings {
 
 export interface SquadsWatchConfig {
   pollIntervalSec: number;
-  maxLookback: number;
   watch: { multisig: string; label: string }[];
 }
 
@@ -110,8 +111,8 @@ export function loadSquadsConfig(root = process.cwd()): SquadsWatchConfig {
     const watch = Array.isArray(y?.watch)
       ? y.watch.filter((w: any) => w?.multisig && w.multisig !== "TBD").map((w: any) => ({ multisig: String(w.multisig), label: String(w.label ?? w.multisig) }))
       : [];
-    return { pollIntervalSec: num(y?.poll_interval_sec, 15), maxLookback: num(y?.max_lookback, 50), watch };
+    return { pollIntervalSec: num(y?.poll_interval_sec, 15), watch };
   } catch {
-    return { pollIntervalSec: 15, maxLookback: 50, watch: [] };
+    return { pollIntervalSec: 15, watch: [] };
   }
 }

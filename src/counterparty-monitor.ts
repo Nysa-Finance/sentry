@@ -15,7 +15,9 @@ import { evalSupply, type SupplySample } from "./detectors/supply.js";
 import { loadSupplyWindows, saveSupplyWindows, pruneWindow, type SupplyWindowStore } from "./supply-store.js";
 import { appendAnomaly } from "./anomaly-store.js";
 import { catline } from "./catlog.js";
+import type { Alerts } from "./alerts.js";
 import { Executor } from "./executor.js";
+import { worst, type Check, type StatusFile, type TokenStatus } from "./status.js";
 
 export class CounterpartyMonitor {
   private readonly windows: SupplyWindowStore;
@@ -28,6 +30,8 @@ export class CounterpartyMonitor {
     private readonly exec: Executor,
     private readonly anomaliesPath: string,
     private readonly supplyWindowPath: string,
+    private readonly status: StatusFile,
+    private readonly alerts: Alerts,
   ) {
     this.windows = loadSupplyWindows(supplyWindowPath);
   }
@@ -37,6 +41,12 @@ export class CounterpartyMonitor {
     const mints = this.u.collateral.map((c) => c.mint);
     const vaults = this.u.collateral.map((c) => c.liquiditySupplyVault);
     const accts = await this.rpc.read([...new Set([...mints, ...vaults])]);
+    const entries: Record<string, TokenStatus> = {};
+    const report = (c: Universe["collateral"][number], locked: Check, minting: Check, supply = "") => {
+      this.alerts.report(`suspected_minting:${c.reserve}`, minting, `${c.symbol}: supply up at least ${this.s.counterparty.supplyDeviationPct}%, suspected minting`, supply);
+      const o = entries[c.mint]; // the same token can be collateral in two markets
+      entries[c.mint] = { symbol: c.symbol, locked: o ? worst(o.locked, locked) : locked, minting: o ? worst(o.minting, minting) : minting };
+    };
 
     for (const c of this.u.collateral) {
       const target = this.u.marketPosition.get(c.market)!.reserve;
@@ -50,7 +60,9 @@ export class CounterpartyMonitor {
         pausablePaused: lock.pausablePaused,
         defaultAccountStateFrozen: lock.defaultAccountStateFrozen,
       });
+      let locked: Check = mraw && fr.status === "ok" ? false : null;
       if (fr.status === "active" && (await this.confirmFreeze(c))) {
+        locked = true;
         catline({ category: "TOKEN CONTROLS", event: "token_freeze_lock", subject: c.symbol, detail: fr.activeFlags.join(","), status: "TRIGGERED" });
         this.anomaly(c.symbol, c.market, "token_freeze_lock", { activeFlags: fr.activeFlags });
         await this.exec.exit({ category: "TOKEN", detector: "token_freeze_lock", subject: c.symbol, market: c.market, targetReserve: target, reason: `token lock active [${fr.activeFlags.join(", ")}]` });
@@ -58,9 +70,12 @@ export class CounterpartyMonitor {
         catline({ category: "TOKEN CONTROLS", event: "token_freeze_lock", subject: c.symbol, status: "DEGRADED" });
       }
 
+      this.alerts.report(`token_freeze_lock:${c.reserve}`, locked, `${c.symbol}: token frozen or locked in its market`, fr.activeFlags.join(", "));
+
       // ── suspected_minting (supply +deviation_pct, INCREASE only) ──
       if (!mraw) {
         catline({ category: "TOKEN CONTROLS", event: "suspected_minting", subject: c.symbol, status: "DEGRADED" });
+        report(c, locked, null);
         continue;
       }
       const supplyUi = decodeMintSupplyUi(mraw.data);
@@ -74,13 +89,16 @@ export class CounterpartyMonitor {
 
       const detail = `supply=${supplyUi.toFixed(2)}${sup.ma != null && sup.deviationPct != null ? ` MA=${sup.ma.toFixed(2)} (${sup.deviationPct.toFixed(2)}%)` : ""}`;
       if (breach && n >= this.s.counterparty.supplyMinConsecutive && (await this.confirmSupply(c, prior, now))) {
+        report(c, locked, true, detail);
         catline({ category: "TOKEN CONTROLS", event: "suspected_minting", subject: c.symbol, detail, status: "TRIGGERED" });
         this.anomaly(c.symbol, c.market, "suspected_minting", { supply: supplyUi, ma: sup.ma, deviationPct: sup.deviationPct });
         await this.exec.exit({ category: "TOKEN", detector: "suspected_minting", subject: c.symbol, market: c.market, targetReserve: target, reason: `${detail} ≥ ${this.s.counterparty.supplyDeviationPct}% increase` });
       } else {
+        report(c, locked, sup.status === "ok" ? false : null);
         catline({ category: "TOKEN CONTROLS", event: "suspected_minting", subject: c.symbol, detail, status: sup.status === "warmup" ? "WARMUP" : "OK" });
       }
     }
+    this.status.publish("tokens", entries, now);
   }
 
   private async confirmFreeze(c: Universe["collateral"][number]): Promise<boolean> {

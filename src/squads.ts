@@ -16,6 +16,7 @@ export const SQUADS_PROGRAM = "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf";
 const DISC_MULTISIG = Buffer.from([224, 116, 121, 186, 68, 161, 79, 236]);
 const DISC_PROPOSAL = Buffer.from([26, 94, 189, 187, 116, 136, 53, 33]);
 const DISC_VAULT_TX = Buffer.from([168, 250, 162, 100, 81, 14, 162, 207]);
+const DISC_CONFIG_TX = createHash("sha256").update("account:ConfigTransaction").digest().subarray(0, 8);
 
 // Pending-but-not-executed statuses (u8 tag): 1=Active, 3=Approved.
 export const PROPOSAL_STATUS = { Draft: 0, Active: 1, Rejected: 2, Approved: 3, Executing: 4, Executed: 5, Cancelled: 6 } as const;
@@ -29,8 +30,14 @@ const u64le = (n: bigint): Uint8Array => {
   return new Uint8Array(b);
 };
 
+/** Derivations are slow and the scanner asks for the same open proposals every cycle. */
+const derived = new Map<string, string>();
 async function pda(seeds: Uint8Array[]): Promise<string> {
+  const key = Buffer.concat(seeds).toString("hex");
+  const known = derived.get(key);
+  if (known) return known;
   const [p] = await getProgramDerivedAddress({ programAddress: address(SQUADS_PROGRAM), seeds });
+  derived.set(key, String(p));
   return String(p);
 }
 const msBytes = (ms: string) => addrEnc.encode(address(ms)) as Uint8Array;
@@ -71,7 +78,6 @@ export function decodeProposal(acct: RawAccount | null): ProposalInfo | null {
   const timestamp = statusTag === PROPOSAL_STATUS.Executing ? 0 : Number(d.readBigInt64LE(49));
   return { statusTag, timestamp };
 }
-export const isPending = (tag: number) => tag === PROPOSAL_STATUS.Active || tag === PROPOSAL_STATUS.Approved;
 
 export interface InnerInstruction {
   programId: string;
@@ -94,6 +100,9 @@ export interface DecodedMessage {
   instructions: RawInstruction[];
   lookups: AddressTableLookup[];
 }
+
+/** Settings of the multisig itself (members, threshold…): no program instructions inside. */
+export const isConfigTransaction = (acct: RawAccount) => check(acct, DISC_CONFIG_TX) !== null;
 
 /** Decode a VaultTransaction's message (static keys + raw instructions + ALT lookups). */
 export function decodeVaultTransaction(acct: RawAccount | null): DecodedMessage | null {
@@ -207,16 +216,20 @@ export interface KlendClassification {
 }
 export function classifyKlendInstruction(ix: InnerInstruction, klendProgramId: string): KlendClassification {
   if (ix.programId !== klendProgramId) return { isKlend: false, instruction: "", mode: null, label: "", hostile: false };
+  const data = Buffer.from(ix.dataHex, "hex");
   const disc = ix.dataHex.slice(0, 16);
-  const modeAt8 = ix.dataHex.length >= 32 ? Number(Buffer.from(ix.dataHex.slice(16, 32), "hex").readBigUInt64LE(0)) : null;
 
-  if (disc === DISC_UPDATE_LENDING_MARKET) {
-    const m = modeAt8 != null ? LENDING_MARKET_MODE[modeAt8] : undefined;
-    return { isKlend: true, instruction: "update_lending_market", mode: modeAt8, label: m?.label ?? `mode_${modeAt8}`, hostile: m?.hostile ?? false };
+  // Args after the 8-byte discriminator. A zero value switches the flag OFF: not hostile.
+  if (disc === DISC_UPDATE_LENDING_MARKET && data.length >= 17) {
+    return classified("update_lending_market", LENDING_MARKET_MODE, Number(data.readBigUInt64LE(8)), data[16]!); // mode u64, value [u8; 72]
   }
-  if (disc === DISC_UPDATE_RESERVE_CONFIG) {
-    const m = modeAt8 != null ? RESERVE_CONFIG_MODE[modeAt8] : undefined;
-    return { isKlend: true, instruction: "update_reserve_config", mode: modeAt8, label: m?.label ?? `mode_${modeAt8}`, hostile: m?.hostile ?? false };
+  if (disc === DISC_UPDATE_RESERVE_CONFIG && data.length >= 14) {
+    return classified("update_reserve_config", RESERVE_CONFIG_MODE, data[8]!, data[13]!); // mode u8 (borsh enum), value Vec<u8> (u32 length)
   }
   return { isKlend: true, instruction: "other", mode: null, label: "klend_other", hostile: false };
+}
+
+function classified(instruction: string, modes: Record<number, { label: string; hostile: boolean }>, mode: number, value: number): KlendClassification {
+  const m = modes[mode];
+  return { isKlend: true, instruction, mode, label: m?.label ?? `mode_${mode}`, hostile: (m?.hostile ?? false) && value !== 0 };
 }

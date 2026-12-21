@@ -8,7 +8,7 @@ failing/missing source never Exits (logs **DEGRADED** + agent-health). Three ind
 
 ## 1 — MARKET UPDATES (`market_sec`, 4s) — `src/market-monitor.ts`
 For each market the vault is allocated to, read the market + **ALL** its reserves (one batched
-call; reserve set re-enumerated only on `reserve_refresh_sec`). Any leading pause/restriction →
+call; universe re-derived from the vault only on `reserve_refresh_sec`, so new markets appear without a restart). Any leading pause/restriction →
 **Exit our USDC from that market** (withdrawals are still open in these states — act before
 emergency lands). klend field mapping (SDK codegen, not guessed):
 
@@ -24,7 +24,8 @@ emergency lands). klend field mapping (SDK codegen, not guessed):
 > **Pending (not implemented):** a `market_emergency` *not yet executed* (queued in the governing
 > multisig) is detected by the **Squads pending-tx scanner** (`src/squads-monitor.ts`, kept as-is):
 > it reads the multisig admin's queued proposals and, if a tx would threaten a monitored market,
-> we withdraw. This is the only multisig tracker.
+> we withdraw. This is the only multisig tracker. It reads **every** proposal that can still execute:
+> an Approved one never expires, not even when stale.
 
 ## 2 — ORACLE / PRICING (`price_sec`, 8s) — `src/price-monitor.ts` — SCOPE-ONLY
 Per collateral token, read the reserve's **configured Scope** price (Kamino's own feed; no
@@ -57,3 +58,31 @@ Per collateral token, on-chain state only:
   a TTY only.
 - Disk: **only anomalies** → `data/anomalies.json` (pretty JSON, indent 2) + the anchor checkpoint
   (`data/anchors.json`) + the supply-window checkpoint. Normal cycles are not stored.
+
+## Status file (`src/status.ts`) — read by the public Sentry page
+`SENTRY_STATUS_FILE` (default `data/status.json`), replaced after every cycle (temp file + rename):
+```
+{
+  "checkedAt": { "market", "price", "counterparty", "squads" },   // unix sec, when the cycle started
+  "markets": { "<market>": { "reservePaused", "borrowPaused", "liquidationsPaused", "paused" } },
+  "squads":  { "<market>": { "pausePending", "noMultisig" } },
+  "tokens":  { "<mint>": { "symbol", "locked", "minting" } },
+  "feeds":   { "<mint>": { "symbol", "breaker", "deviates", "expected", "current" } }
+}
+```
+`true` = alert (same conditions as the detectors, 2nd-RPC confirm included), `false` = verified and
+fine, `null` = not verified: unread, warming up, or a first reading not confirmed yet. A loop that
+fails doesn't publish, so its `checkedAt` ages. `reserve_obsolete` and `withdrawal_cap` aren't in it.
+- `pausePending`: an open proposal sets `emergency_mode` on the market. `false` only if the multisig
+  that owns the market (its vault #0) is in `config/squads.yaml` and all its open proposals were read.
+- `noMultisig`: the market's owner is a plain wallet (an on-curve address), so a pause is never proposed first.
+
+## Telegram (`src/alerts.ts`)
+Every event above, `market_emergency` included, sends one message when it starts, a reminder every 6
+hours while it lasts, and one when it is over: 10 minutes without a trigger, so a value hovering at
+its threshold doesn't spam. Unverified readings never end an alert. Open alerts survive a restart
+(`data/alerts.json`). "Over" means the detector no longer triggers, not that the value recovered:
+`rr_vs_expected` and `suspected_minting` compare with the last 13 h and 6 h, so a lasting change ends there.
+
+Pending governance threats are sent once when proposed and once when approved (with the time they can
+execute), and tried again every cycle until Telegram accepts them. A restart sends the open ones again.
