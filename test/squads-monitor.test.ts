@@ -47,11 +47,20 @@ async function pausePending(o: { status: number; stale: boolean; value: number; 
   }
 
   const path = join(mkdtempSync(join(tmpdir(), "sentry-")), "status.json");
-  const rpc = { getMultiple: async (as: string[]) => new Map(as.map((a) => [a, accounts.get(a) ?? null])) } as unknown as Rpc;
+  const reads: string[][] = [];
+  const rpc = {
+    getMultiple: async (as: string[]) => {
+      if (as.length > 0) reads.push(as);
+      return new Map(as.map((a) => [a, accounts.get(a) ?? null]));
+    },
+  } as unknown as Rpc;
   const universe = { markets: [GOVERNED, OTHER], marketReserves: new Map([[GOVERNED, []], [OTHER, []]]) } as unknown as Universe;
   const monitor = new SquadsMonitor(rpc, { watch: [{ multisig: MULTISIG, label: "test" }], klendProgramId: KLEND }, universe, new StatusFile(path), new Notifier(o.telegram ? { botToken: "T", chatId: "-100" } : null));
   await monitor.runOnce();
-  await monitor.runOnce(); // the second cycle must not forget an open proposal
+  const firstCycle = reads.length;
+  await monitor.runOnce(); // the second cycle must not forget an open proposal…
+  expect(reads.length - firstCycle).toBeLessThanOrEqual(2); // …nor read again what it does
+  expect(reads.slice(firstCycle).flat()).not.toContain(await deriveVaultTxPda(MULTISIG, 1n));
   const { squads } = JSON.parse(readFileSync(path, "utf8"));
   expect([squads[GOVERNED].noMultisig, squads[OTHER].noMultisig]).toEqual([false, true]);
   return [squads[GOVERNED].pausePending, squads[OTHER].pausePending];
