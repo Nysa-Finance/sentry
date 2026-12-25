@@ -1,10 +1,10 @@
 /**
- * Category 1 — MARKET UPDATES (every market_sec). For each market the vault is allocated to,
+ * Category 1 — MARKET UPDATES. For each market the vault is allocated to,
  * reads the market + ALL its reserves (one batched call; the universe is re-derived on a slow
  * cadence, not each cycle). Any leading pause/restriction → Exit our USDC
  * from that market. `market_emergency` is exit-impossible → alert only.
  */
-import type { ResilientRpc } from "./rpc.js";
+import type { RawAccount } from "./rpc.js";
 import type { Settings } from "./config.js";
 import type { Universe } from "./universe.js";
 import { decodeMarket, decodeReserveDetail, type ReserveDetail } from "./decode.js";
@@ -17,7 +17,6 @@ import type { MarketStatus, StatusFile } from "./status.js";
 export class MarketMonitor {
   constructor(
     private readonly u: Universe,
-    private readonly rpc: ResilientRpc,
     private readonly s: Settings,
     private readonly exec: Executor,
     private readonly anomaliesPath: string,
@@ -25,11 +24,13 @@ export class MarketMonitor {
     private readonly alerts: Alerts,
   ) {}
 
-  async runOnce(): Promise<void> {
-    const now = Math.floor(Date.now() / 1000);
+  /** What the next cycle has to read. */
+  addresses(): string[] {
+    return [...this.u.markets, ...[...this.u.marketReserves.values()].flat()];
+  }
+
+  async runOnce(accts: Map<string, RawAccount | null>, now: number): Promise<void> {
     const entries: Record<string, MarketStatus> = {};
-    const allReserves = [...new Set([...this.u.marketReserves.values()].flat())];
-    const accts = await this.rpc.read([...this.u.markets, ...allReserves]);
 
     for (const market of this.u.markets) {
       const mraw = accts.get(market);

@@ -26,7 +26,7 @@ export interface SentryConfig {
 }
 
 export interface Settings {
-  freq: { marketSec: number; priceSec: number; counterpartySec: number; squadsSec: number; reserveRefreshSec: number; heartbeatSec: number };
+  freq: { cycleSec: number; reserveRefreshSec: number; heartbeatSec: number };
   minCollateralUi: number;
   extraReserves: string[]; // OUR reserves to pre-watch even if the vault isn't allocated yet
   collateralAllowlist: Record<string, string[]>; // market → mints to monitor (others ignored)
@@ -72,11 +72,8 @@ export function loadSettings(root = process.cwd()): Settings {
   const f = y?.frequencies ?? {};
   return {
     freq: {
-      marketSec: num(f.market_sec, 4),
-      priceSec: num(f.price_sec, 8),
-      counterpartySec: num(f.counterparty_sec, 5),
-      squadsSec: num(f.squads_sec, 15),
-      reserveRefreshSec: num(f.reserve_refresh_sec, 600),
+      cycleSec: num(f.cycle_sec, 6),
+      reserveRefreshSec: num(f.reserve_refresh_sec, 1800),
       heartbeatSec: num(f.heartbeat_sec, 60),
     },
     minCollateralUi: num(y?.universe?.min_collateral_ui, 1000),

@@ -1,11 +1,11 @@
 /**
- * Category 2 — ORACLE / PRICING (every price_sec). SCOPE-ONLY. Per collateral token, reads the
+ * Category 2 — ORACLE / PRICING. SCOPE-ONLY. Per collateral token, reads the
  * reserve's configured Scope price:
  *   - Kamino circuit breaker: raw Scope price == 0 ⇒ breaker tripped ⇒ Exit (confirmed on 2nd RPC).
  *   - RR vs expected: real (Scope) vs expected = anchor × (1 + apy·Δdays/365); Exit if ≥ rrDropPct
  *     below expected, on min_consecutive readings + a 2nd-RPC confirm.
  */
-import type { ResilientRpc } from "./rpc.js";
+import type { RawAccount, ResilientRpc } from "./rpc.js";
 import type { Settings } from "./config.js";
 import type { Universe } from "./universe.js";
 import { readScopePrice } from "./scope.js";
@@ -34,10 +34,12 @@ export class PriceMonitor {
     this.history = loadAnchors(anchorsPath);
   }
 
-  async runOnce(): Promise<void> {
-    const now = Math.floor(Date.now() / 1000);
-    const feeds = [...new Set(this.u.collateral.map((c) => c.scopeFeed))];
-    const accts = await this.rpc.read(feeds);
+  /** What the next cycle has to read. */
+  addresses(): string[] {
+    return this.u.collateral.map((c) => c.scopeFeed);
+  }
+
+  async runOnce(accts: Map<string, RawAccount | null>, now: number): Promise<void> {
     const read: [string, FeedStatus][] = [];
 
     for (const c of this.u.collateral) {

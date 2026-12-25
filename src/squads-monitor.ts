@@ -6,11 +6,12 @@
  * approved. Observe-only (dry-run early warning).
  *
  * An Approved proposal stays executable however old it is, even once stale (Squads v4,
- * vault_transaction_execute), so the first cycle reads all of them. After that only the status of
- * the open ones is read again: two calls per cycle, unless a proposal is new.
+ * vault_transaction_execute), so the first cycle reads all of them. What a proposal does never
+ * changes, so after that only the ones that are a threat, or not understood yet, are read again,
+ * together with everything else Sentry reads. A new proposal costs a few extra calls, once.
  */
 import { address, isOffCurveAddress } from "@solana/kit";
-import type { RawAccount, Rpc } from "./rpc.js";
+import type { RawAccount, ResilientRpc } from "./rpc.js";
 import type { Universe } from "./universe.js";
 import { decodeMarket } from "./decode.js";
 import { logger } from "./logger.js";
@@ -71,22 +72,26 @@ interface Scan {
 }
 
 export class SquadsMonitor {
-  private readonly closed = new Map<string, Set<bigint>>(); // multisig → proposals that can never execute
+  private readonly closed = new Map<string, Set<bigint>>(); // multisig → proposals that can never execute, or do no harm if they do
+  private openPdas: string[] = []; // proposals whose status the next cycle has to read
   private readonly contents = new Map<string, Content>(); // transaction PDA → what it does
   private readonly logged = new Set<string>(); // proposals already logged, per status
   private readonly alerted = new Set<string>(); // threats already delivered to Telegram, per status
 
   constructor(
-    private readonly rpc: Rpc,
+    private readonly rpc: Pick<ResilientRpc, "read">,
     private readonly cfg: SquadsConfig,
     private readonly u: Universe,
     private readonly status: StatusFile,
     private readonly notifier: Notifier,
   ) {}
 
-  async runOnce(): Promise<void> {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const accts = await this.rpc.getMultiple([...this.u.markets, ...this.cfg.watch.map((w) => w.multisig)]);
+  /** What the next cycle has to read. */
+  addresses(): string[] {
+    return [...this.u.markets, ...this.cfg.watch.map((w) => w.multisig), ...this.openPdas];
+  }
+
+  async runOnce(accts: Map<string, RawAccount | null>, nowSec: number): Promise<void> {
     const targets: Target[] = [];
     for (const w of this.cfg.watch) {
       const ms = decodeMultisig(accts.get(w.multisig) ?? null);
@@ -94,18 +99,21 @@ export class SquadsMonitor {
       else logger.warn({ multisig: w.multisig, label: w.label }, `squads: ${w.label} is not a decodable Squads v4 Multisig (owner/discriminator) — skipping`);
     }
 
-    // The status of a proposal is all that changes: one read for every multisig, every cycle.
-    const proposals = await this.rpc.getMultiple(targets.flatMap((t) => t.open.map((p) => p.pda)));
+    // The known proposals came with the cycle's read; the ones created since then are read here.
+    const isNew = targets.flatMap((t) => t.open.map((p) => p.pda)).filter((pda) => !accts.has(pda));
+    const proposals = new Map([...accts, ...(await this.rpc.read(isNew))]);
     const pending = await Promise.all(targets.map((t) => this.pendingOf(t, proposals)));
     const contents = await this.readContents(pending.flat().map((p) => p.txPda));
     const scans = await Promise.all(targets.map((t, i) => this.scan(t, pending[i]!, contents, nowSec)));
 
+    this.openPdas = targets.flatMap((t) => t.open.filter((p) => !this.closed.get(t.w.multisig)!.has(p.index)).map((p) => p.pda));
+
     this.publish(accts, scans, nowSec);
 
     // Not delivered → tried again next cycle.
-    for (const [key, message] of scans.flatMap((s) => [...s.alerts])) {
-      if (!this.alerted.has(key) && (await this.notifier.alert(message))) this.alerted.add(key);
-    }
+    // Together: a slow Telegram holds up the shared cycle for one timeout at most.
+    const due = scans.flatMap((s) => [...s.alerts]).filter(([key]) => !this.alerted.has(key));
+    await Promise.all(due.map(async ([key, message]) => (await this.notifier.alert(message)) && this.alerted.add(key)));
   }
 
   private publish(accts: Map<string, RawAccount | null>, scans: Scan[], nowSec: number): void {
@@ -157,11 +165,11 @@ export class SquadsMonitor {
       if (known) out.set(pda, known);
       return !known;
     });
-    const accts = await this.rpc.getMultiple(unread);
+    const accts = await this.rpc.read(unread);
     const msgs = unread.map((pda) => decodeVaultTransaction(accts.get(pda) ?? null));
     // Resolve Address Lookup Tables so program ids referenced via an ALT become visible.
     const altAddrs = [...new Set(msgs.flatMap((m) => m?.lookups.map((l) => l.accountKey) ?? []))];
-    const altAccts = await this.rpc.getMultiple(altAddrs);
+    const altAccts = await this.rpc.read(altAddrs);
     const altMap = new Map(altAddrs.map((a) => [a, decodeAltAddresses(altAccts.get(a) ?? null)]));
 
     unread.forEach((pda, i) => {
@@ -187,6 +195,8 @@ export class SquadsMonitor {
       const base = { multisig: w.multisig, label: w.label, proposalIndex: p.index.toString(), status: statusName };
 
       const ixs = contents.get(p.txPda)!;
+      // Fully understood and no threat to any Kamino market: its status doesn't matter any more.
+      if (this.contents.has(p.txPda) && ixs !== "unreadable" && (ixs === "harmless" || !ixs.some((ix) => classifyKlendInstruction(ix, this.cfg.klendProgramId).hostile))) this.closed.get(w.multisig)!.add(p.index);
       if (!Array.isArray(ixs)) {
         if (ixs === "unreadable") scan.complete = false;
         if (first) logger.info(base, `squads ${w.label} #${p.index} ${statusName}: ${ixs === "harmless" ? "no program instructions" : "NOT READABLE (Batch?)"}`);

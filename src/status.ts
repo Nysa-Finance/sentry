@@ -1,6 +1,6 @@
 /**
- * Status file — what every check last read, for the public Sentry page. Each loop replaces its own
- * section after a successful cycle; a loop that fails doesn't publish, so its `checkedAt` ages and
+ * Status file — what every check last read, for the public Sentry page. Each monitor replaces its own
+ * section after a successful cycle; one that fails doesn't publish, so its `checkedAt` ages and
  * the page shows its checks as unavailable. Temp file + rename: a reader never sees half a file.
  */
 import { mkdirSync, renameSync, writeFileSync } from "node:fs";

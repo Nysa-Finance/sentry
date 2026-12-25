@@ -6,7 +6,7 @@
 ## What Sentry is (lean rebuild, 2026-12-17)
 Autonomous risk monitor for a **Kamino lending vault** on Solana. **Root input = one vault
 address** (`SENTRY_VAULT` in `.env`); everything is **derived on-chain** from it. Three
-independent category loops, each reading only what it needs, raising one **Exit** signal on a
+independent categories of checks on one shared read per cycle, raising one **Exit** signal on a
 threat. **Scope-only** pricing (Kamino's own feed; no external APIs/keys). `docs/EVENTS.md` is the
 SoT for the detectors.
 
@@ -22,17 +22,17 @@ reserves with **size ≥ `min_collateral_ui`** (drops dust/zero-exposure) and a 
   Vault admin `AnGb7abiec…`, allocationAdmin `zq5JVS1nd…`.
 
 ## The three categories (all Exit-or-nothing; confirm re-read on 2nd RPC; 2 consecutive for price/supply)
-1. **MARKET** (4s, `src/market-monitor.ts`): per market, all reserves → `reserve_paused`
+1. **MARKET** (`src/market-monitor.ts`): per market, all reserves → `reserve_paused`
    (`Reserve.config.emergencyMode`), `reserve_obsolete` (`config.status==1`), `borrow_paused`
    (`LendingMarket.borrowDisabled`), `liquidations_disabled` (`priceTriggeredLiquidationDisabled`),
    `withdrawal_cap` (OUR reserve: residual `capacity−currentTotal` < **1.5×** our position).
    `market_emergency` (`LendingMarket.emergencyMode`) = **alert only** (exit impossible). These
    leading signals still allow redeem (see pause-gating research) → exit early.
-2. **PRICE** (8s, `src/price-monitor.ts`, SCOPE-ONLY): `kamino_breaker` = raw Scope price **== 0**
+2. **PRICE** (`src/price-monitor.ts`, SCOPE-ONLY): `kamino_breaker` = raw Scope price **== 0**
    (breaker tripped; Scope zeroes it, never substitutes) → Exit. `rr_vs_expected` = Scope price vs
    `anchor.rr×(1+apy_ref·Δdays/365)`; Exit if ≥ `rr_drop_pct`(3%) below. Anchor `data/anchors.json`
    (seed, advance hourly while healthy).
-3. **COUNTERPARTY** (5s, `src/counterparty-monitor.ts`): `token_freeze_lock` = reserve
+3. **COUNTERPARTY** (`src/counterparty-monitor.ts`): `token_freeze_lock` = reserve
    liquidity-supply vault token-account frozen (`state@108==2`) OR Token-2022 Pausable paused
    (TLV 26) / DefaultAccountState frozen (TLV 6) → Exit. `suspected_minting` = mint supply
    (`u64@36`) vs 6h MA, **increase only**, ≥20% → Exit. (`docs/suspected-minting-methodology.md`.)
@@ -48,7 +48,7 @@ IS the "market emergency not yet submitted via multisig" detection. Decode facts
 (+`"proposal"`); vault PDA `["multisig",ms,"vault",u8(i)]` → config takes the **multisig account**.
 **ALT resolution required** (real proposals reference klend via Address Lookup Tables).
 Every proposal that can still execute is read (Approved ones never expire, even stale); closed ones
-are remembered in memory. klend args: `update_lending_market` mode = u64, `update_reserve_config`
+are remembered in memory, and so are the ones that are no threat (a proposal's content never changes). klend args: `update_lending_market` mode = u64, `update_reserve_config`
 mode = **u8** + `Vec<u8>` value; value 0 = switching off, not hostile. Plume Market's owner is a single
 wallet (no multisig, checked 2026-12-21): a pause there can't be seen in advance.
 **Needed input for production:** the governing multisig per monitored market (not derivable — the

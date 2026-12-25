@@ -2,17 +2,17 @@
 
 Sentry is a lean, autonomous risk monitor for a **Kamino** lending **vault** on **Solana**. You
 give it **one vault address**; it derives the whole monitorable universe on-chain (the reserves
-the vault is allocated to, their markets, and the collateral tokens with real exposure) and runs
-three independent tracking loops that each read only the data they need and raise a single
+the vault is allocated to, their markets, and the collateral tokens with real exposure). Every 6
+seconds it reads everything in one RPC call, runs three categories of checks and raises a single
 **Exit** signal when a threat appears. All prices come from **Kamino Scope** (no external APIs).
 
 ## The three categories
-1. **Market updates** (4s) — per market, watch every reserve: reserve paused, reserve obsolete,
+1. **Market updates** — per market, watch every reserve: reserve paused, reserve obsolete,
    borrow paused, liquidations disabled, withdrawal cap tightening. Any of these → exit our USDC
    from that market (while withdrawals are still open). Full market emergency = exit-impossible alert.
-2. **Oracle / pricing** (8s) — Scope only. Kamino circuit breaker tripped (Scope price = 0), and
+2. **Oracle / pricing** — Scope only. Kamino circuit breaker tripped (Scope price = 0), and
    real RR vs an APY-projected expected RR (exit on a ≥3% shortfall).
-3. **Counterparty risks** (5s) — collateral-token freeze/lock state (vault frozen, Token-2022
+3. **Counterparty risks** — collateral-token freeze/lock state (vault frozen, Token-2022
    pausable), and suspected minting (supply +20% vs a 6h average).
 
 Plus a **Squads pending-transaction scanner** that catches a hostile governance tx on a monitored

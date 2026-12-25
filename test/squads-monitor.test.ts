@@ -5,7 +5,7 @@ import { getAddressEncoder, getAddressDecoder, address } from "@solana/kit";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { LendingMarket } from "@kamino-finance/klend-sdk/dist/@codegen/klend/accounts/index.js";
 import { DISCRIMINATOR as UPDATE_MARKET } from "@kamino-finance/klend-sdk/dist/@codegen/klend/instructions/updateLendingMarket.js";
-import type { RawAccount, Rpc } from "../src/rpc.js";
+import type { RawAccount, ResilientRpc } from "../src/rpc.js";
 import type { Universe } from "../src/universe.js";
 import { SquadsMonitor } from "../src/squads-monitor.js";
 import { StatusFile } from "../src/status.js";
@@ -49,18 +49,22 @@ async function pausePending(o: { status: number; stale: boolean; value: number; 
   const path = join(mkdtempSync(join(tmpdir(), "sentry-")), "status.json");
   const reads: string[][] = [];
   const rpc = {
-    getMultiple: async (as: string[]) => {
+    read: async (as: string[]) => {
       if (as.length > 0) reads.push(as);
       return new Map(as.map((a) => [a, accounts.get(a) ?? null]));
     },
-  } as unknown as Rpc;
+  } as unknown as ResilientRpc;
   const universe = { markets: [GOVERNED, OTHER], marketReserves: new Map([[GOVERNED, []], [OTHER, []]]) } as unknown as Universe;
   const monitor = new SquadsMonitor(rpc, { watch: [{ multisig: MULTISIG, label: "test" }], klendProgramId: KLEND }, universe, new StatusFile(path), new Notifier(o.telegram ? { botToken: "T", chatId: "-100" } : null));
-  await monitor.runOnce();
+  const cycle = async () => monitor.runOnce(await rpc.read(monitor.addresses()), 100);
+  await cycle();
   const firstCycle = reads.length;
-  await monitor.runOnce(); // the second cycle must not forget an open proposal…
-  expect(reads.length - firstCycle).toBeLessThanOrEqual(2); // …nor read again what it does
-  expect(reads.slice(firstCycle).flat()).not.toContain(await deriveVaultTxPda(MULTISIG, 1n));
+  await cycle(); // the second cycle must not forget an open proposal, nor read again what it does…
+  expect(reads.length - firstCycle).toBe(1); // …so the read shared by every monitor is the only call
+  const { Executed } = PROPOSAL_STATUS;
+  const dead = o.status === Executed || (o.stale && o.status === PROPOSAL_STATUS.Active);
+  const threat = !dead && (o.value !== 0 || o.readable === false);
+  expect(reads.at(-1)!.includes(await deriveProposalPda(MULTISIG, 1n))).toBe(threat); // no threat → no longer read
   const { squads } = JSON.parse(readFileSync(path, "utf8"));
   expect([squads[GOVERNED].noMultisig, squads[OTHER].noMultisig]).toEqual([false, true]);
   return [squads[GOVERNED].pausePending, squads[OTHER].pausePending];

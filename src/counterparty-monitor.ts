@@ -1,12 +1,12 @@
 /**
- * Category 3 — COUNTERPARTY RISKS (every counterparty_sec). Per collateral token, on-chain
+ * Category 3 — COUNTERPARTY RISKS. Per collateral token, on-chain
  * state only:
  *   - token_freeze_lock: reserve liquidity-supply vault FROZEN, or Token-2022 Pausable paused /
  *     DefaultAccountState frozen ⇒ Exit (confirmed on 2nd RPC).
  *   - suspected_minting: mint supply ≥ MA × (1 + deviation_pct/100), INCREASE only ⇒ Exit, on
  *     min_consecutive readings + a 2nd-RPC confirm.
  */
-import type { ResilientRpc } from "./rpc.js";
+import type { RawAccount, ResilientRpc } from "./rpc.js";
 import type { Settings } from "./config.js";
 import type { Universe } from "./universe.js";
 import { decodeMintSupplyUi, decodeMintLockState, decodeTokenAccountFrozen } from "./token.js";
@@ -36,11 +36,12 @@ export class CounterpartyMonitor {
     this.windows = loadSupplyWindows(supplyWindowPath);
   }
 
-  async runOnce(): Promise<void> {
-    const now = Math.floor(Date.now() / 1000);
-    const mints = this.u.collateral.map((c) => c.mint);
-    const vaults = this.u.collateral.map((c) => c.liquiditySupplyVault);
-    const accts = await this.rpc.read([...new Set([...mints, ...vaults])]);
+  /** What the next cycle has to read. */
+  addresses(): string[] {
+    return this.u.collateral.flatMap((c) => [c.mint, c.liquiditySupplyVault]);
+  }
+
+  async runOnce(accts: Map<string, RawAccount | null>, now: number): Promise<void> {
     const entries: Record<string, TokenStatus> = {};
     const report = (c: Universe["collateral"][number], locked: Check, minting: Check, supply = "") => {
       this.alerts.report(`suspected_minting:${c.reserve}`, minting, `${c.symbol}: supply up at least ${this.s.counterparty.supplyDeviationPct}%, suspected minting`, supply);
