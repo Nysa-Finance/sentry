@@ -43,6 +43,8 @@ interface Sections {
   feeds: Record<string, FeedStatus>; // key = mint
 }
 const LOOP = { markets: "market", squads: "squads", tokens: "counterparty", feeds: "price" } as const;
+/** The checks `checkedAt` has a time for. */
+export const STATUS_LOOPS = Object.values(LOOP);
 
 /** Temp file + rename. A failed write is logged, never thrown. */
 export function writeJson(path: string, value: unknown): void {

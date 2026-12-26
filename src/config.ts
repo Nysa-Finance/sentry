@@ -25,11 +25,19 @@ export interface SentryConfig {
   telegram: { botToken: string; chatId: string } | null;
 }
 
+/** A market where Nysa runs a loop but the vault has no funds. */
+export interface LoopMarket {
+  market: string;
+  collateral: string; // reserve
+  debt: string; // reserve
+}
+
 export interface Settings {
   freq: { cycleSec: number; reserveRefreshSec: number; heartbeatSec: number };
   minCollateralUi: number;
   extraReserves: string[]; // OUR reserves to pre-watch even if the vault isn't allocated yet
   collateralAllowlist: Record<string, string[]>; // market → mints to monitor (others ignored)
+  loopMarkets: LoopMarket[]; // only their limits are watched (src/limits-monitor.ts)
   market: { withdrawalCapResidualMult: number };
   price: { rrDropPct: number; minConsecutive: number; maxStalenessSec: number; anchorLookbackSec: number; anchorResolutionSec: number };
   counterparty: { supplyDeviationPct: number; supplyWindowSec: number; supplyMinConsecutive: number };
@@ -79,6 +87,7 @@ export function loadSettings(root = process.cwd()): Settings {
     minCollateralUi: num(y?.universe?.min_collateral_ui, 1000),
     extraReserves: Array.isArray(y?.universe?.extra_reserves) ? y.universe.extra_reserves.map(String) : [],
     collateralAllowlist: (y?.universe?.collateral_allowlist && typeof y.universe.collateral_allowlist === "object" ? y.universe.collateral_allowlist : {}) as Record<string, string[]>,
+    loopMarkets: (Array.isArray(y?.loop_markets) ? y.loop_markets : []).map((l: any) => ({ market: String(l.market), collateral: String(l.collateral), debt: String(l.debt) })),
     market: { withdrawalCapResidualMult: num(y?.market?.withdrawal_cap_residual_mult, 1.5) },
     price: {
       rrDropPct: num(y?.price?.rr_drop_pct, 3),

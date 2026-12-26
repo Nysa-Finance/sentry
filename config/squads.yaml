@@ -13,4 +13,6 @@ watch:
     label: Maple Market
   - multisig: Eth5FJMLkdbG6fpbCstoJ44vapa1BBdcyGsJ5ovsjDNU
     label: USDai Market
+  - multisig: BMPFb9HWQ6ZSCkF2nqcQXcRnyLDTwUGRT5cyhRug3P6v
+    label: Obligate Market # a loop market: only its limits raise an alert
 

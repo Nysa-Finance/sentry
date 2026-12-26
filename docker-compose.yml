@@ -1,0 +1,41 @@
+# Sentry on the VPS, next to the Nysa app and the liquidator. Settings and keys: .env in this folder (see .env.example).
+#   docker compose up -d --build      start, or update after `git pull`
+#   docker compose logs -f sentry     follow the checks
+x-base: &base
+  image: sentry:local
+  restart: unless-stopped
+  # Read-only: only the volumes and /tmp are writable. Nothing talks to it, so no ports.
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 100
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  sentry:
+    <<: *base
+    build: .
+    env_file: .env
+    volumes:
+      - data:/app/data # price and supply history, open alerts
+      - status:/sentry # status.json, read by the watchdog and by the Nysa page
+    mem_limit: 384m # it uses about 200 MB
+
+  # Tells the team when Sentry itself stops. It gets the Telegram settings only, not the RPC keys.
+  watchdog:
+    <<: *base
+    depends_on: [sentry] # which builds the image
+    command: [node, dist/src/watchdog.js]
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+    volumes:
+      - status:/sentry:ro
+    mem_limit: 128m
+
+volumes:
+  data:
+    name: sentry-data
+  status:
+    name: sentry-status # fixed names: the Nysa app mounts this one

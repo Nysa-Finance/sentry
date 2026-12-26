@@ -22,6 +22,13 @@ universe:
     6WEGfej9B9wjxRs6t4BYpb9iCXd8CpTpJ8fVSNzHCC5y:   # Maple Market
       - AvZZF1YaZDziPY2RCK4oJrRVrbN3mTD9NL24hPeaZeUj  # syrupUSDC mint
 
+# Markets where Nysa runs a loop but the vault has no funds: only their deposit and borrow limits are
+# watched. The other loops (USDY, sUSDai) are in markets the vault is allocated to.
+loop_markets:
+  - market: 3hd61ZpG35tBwrmDvdmYVJoazC2mjJxHb6rEYEWs4QhH      # Obligate Market
+    collateral: 6nk5K3PiV3EHtW4LLFhfMc1uR4kNwEfibvTdWqxCm6WF  # oTFY reserve
+    debt: Au2Cg9CNNTX1KfzVhNnpi1ouHX74CwMMBvmSchmqS5ZW        # USDC reserve
+
 market:
   withdrawal_cap_residual_mult: 1.5   # Exit if residual cap capacity < mult × our position
 

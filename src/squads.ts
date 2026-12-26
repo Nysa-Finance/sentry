@@ -213,9 +213,10 @@ export interface KlendClassification {
   mode: number | null;
   label: string;
   hostile: boolean;
+  closes: "deposit" | "borrow" | null; // sets that limit of the reserve to 0: worth an alert, never an exit
 }
 export function classifyKlendInstruction(ix: InnerInstruction, klendProgramId: string): KlendClassification {
-  if (ix.programId !== klendProgramId) return { isKlend: false, instruction: "", mode: null, label: "", hostile: false };
+  if (ix.programId !== klendProgramId) return { isKlend: false, instruction: "", mode: null, label: "", hostile: false, closes: null };
   const data = Buffer.from(ix.dataHex, "hex");
   const disc = ix.dataHex.slice(0, 16);
 
@@ -224,12 +225,15 @@ export function classifyKlendInstruction(ix: InnerInstruction, klendProgramId: s
     return classified("update_lending_market", LENDING_MARKET_MODE, Number(data.readBigUInt64LE(8)), data[16]!); // mode u64, value [u8; 72]
   }
   if (disc === DISC_UPDATE_RESERVE_CONFIG && data.length >= 14) {
-    return classified("update_reserve_config", RESERVE_CONFIG_MODE, data[8]!, data[13]!); // mode u8 (borsh enum), value Vec<u8> (u32 length)
+    const mode = data[8]!; // u8 (borsh enum), then value: Vec<u8> (u32 length)
+    const limit = mode === 8 ? "deposit" : mode === 9 ? "borrow" : null;
+    const closes = limit && data.length >= 21 && data.readBigUInt64LE(13) === 0n ? limit : null;
+    return { ...classified("update_reserve_config", RESERVE_CONFIG_MODE, mode, data[13]!), closes };
   }
-  return { isKlend: true, instruction: "other", mode: null, label: "klend_other", hostile: false };
+  return { isKlend: true, instruction: "other", mode: null, label: "klend_other", hostile: false, closes: null };
 }
 
 function classified(instruction: string, modes: Record<number, { label: string; hostile: boolean }>, mode: number, value: number): KlendClassification {
   const m = modes[mode];
-  return { isKlend: true, instruction, mode, label: m?.label ?? `mode_${mode}`, hostile: (m?.hostile ?? false) && value !== 0 };
+  return { isKlend: true, instruction, mode, label: m?.label ?? `mode_${mode}`, hostile: (m?.hostile ?? false) && value !== 0, closes: null };
 }

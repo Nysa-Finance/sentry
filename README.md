@@ -15,6 +15,9 @@ seconds it reads everything in one RPC call, runs three categories of checks and
 3. **Counterparty risks** — collateral-token freeze/lock state (vault frozen, Token-2022
    pausable), and suspected minting (supply +20% vs a 6h average).
 
+**Limits set to 0** (deposits or borrowing closed by the curator) are announced on Telegram, also for the
+loop markets the vault isn't in (`loop_markets` in `config/sentry.yaml`), and never exit.
+
 Plus a **Squads pending-transaction scanner** that catches a hostile governance tx on a monitored
 market *before* it executes.
 
@@ -61,11 +64,13 @@ npm start            # derive universe + run the loops
 npm start -- --once  # one pass of each category, then exit
 npm test             # unit tests
 ```
-With Docker (observe mode needs no key; history and status live in the two volumes):
+On the server, with Docker (observe mode needs no key; history and status live in two volumes):
 ```bash
-docker build -t sentry .
-docker run -d --env-file .env -v sentry-data:/app/data -v sentry-status:/sentry sentry
+docker compose up -d --build
 ```
+It starts Sentry and a **watchdog**, which writes to Telegram when Sentry stops checking for 5 minutes
+(crashed, stuck, or no RPC answers). It can't tell when the whole server is down. The RPC key should
+be Sentry's own: sharing it takes capacity from whatever else uses it.
 
 See `docs/EVENTS.md` (source of truth), `docs/tokens/<token>.md` (per-token capability maps),
 and `CLAUDE.md` for full project context.

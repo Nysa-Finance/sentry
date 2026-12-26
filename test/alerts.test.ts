@@ -42,6 +42,15 @@ describe("Telegram alerts", () => {
       "✅ Alert over after 13 h: Plume: PAUSED",
     ]);
   });
+  it("sends no reminder when asked not to", async () => {
+    const texts: string[] = [];
+    const alerts = new Alerts({ alert: async (t: string) => (texts.push(t), true) } as unknown as Notifier, join(mkdtempSync(join(tmpdir(), "sentry-")), "alerts.json"));
+    for (let h = 0; h < 48; h++) {
+      alerts.report("k", true, "closed", "", { remind: false });
+      await vi.advanceTimersByTimeAsync(3_600_000);
+    }
+    expect(texts).toEqual(["🔴 closed"]);
+  });
   it("stays one alert while the value hovers at its threshold", async () => {
     const t = setup();
     await t.run((i) => i % 5 === 0, 120);

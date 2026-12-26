@@ -49,6 +49,7 @@ export interface ReserveDetail {
   borrowedScaled: bigint; // borrowedAmountSf (0 ⇔ no borrows)
   status: number; // 0 Active / 1 Obsolete / 2 Hidden
   emergencyMode: boolean;
+  depositLimitZero: boolean;
   borrowLimitZero: boolean;
   cap: { capacity: bigint; currentTotal: bigint; intervalSec: bigint };
   scopeFeed: string;
@@ -77,6 +78,7 @@ export function decodeReserveDetail(addr: string, data: Buffer): ReserveDetail {
     borrowedScaled: BigInt(r.liquidity.borrowedAmountSf.toString()),
     status: cfg.status,
     emergencyMode: cfg.emergencyMode !== 0,
+    depositLimitZero: cfg.depositLimit.isZero(),
     borrowLimitZero: cfg.borrowLimit.isZero(),
     cap: {
       capacity: BigInt(cap.configCapacity.toString()),

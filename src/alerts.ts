@@ -31,8 +31,11 @@ export class Alerts {
     this.open = load(path);
   }
 
-  /** `key` identifies the condition. Returns at once: detectors never wait for Telegram. */
-  report(key: string, state: Check, title: string, detail = ""): void {
+  /**
+   * `key` identifies the condition. Returns at once: detectors never wait for Telegram.
+   * `remind: false` for what can last for months and needs no action: one message at the start, one at the end.
+   */
+  report(key: string, state: Check, title: string, detail = "", { remind = true } = {}): void {
     const now = nowSec();
     if (state === true) {
       const a = (this.open[key] ??= { title, detail, since: now, sentAt: 0, okSince: null });
@@ -42,13 +45,13 @@ export class Alerts {
     const a = this.open[key];
     if (!a) return;
     if (state === false) a.okSince ??= now;
-    void this.send(key, a, state, now);
+    void this.send(key, a, state === true && remind, now);
   }
 
-  private async send(key: string, a: OpenAlert, state: Check, now: number): Promise<void> {
+  private async send(key: string, a: OpenAlert, mayRemind: boolean, now: number): Promise<void> {
     const over = a.okSince !== null && now - a.okSince >= SETTLE_SEC;
     const first = a.sentAt === 0;
-    const remind = state === true && now - a.sentAt >= REMIND_SEC;
+    const remind = mayRemind && now - a.sentAt >= REMIND_SEC;
     if (!(over || first || remind) || this.sending.has(key) || now < (this.retryAt.get(key) ?? 0)) return;
 
     const what = a.detail ? `${a.title} (${a.detail})` : a.title;
