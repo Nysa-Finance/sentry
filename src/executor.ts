@@ -6,6 +6,9 @@
  *                        signer at SENTRY_SIGNER_PATH). Idempotent (skip if position already
  *                        0), kill-switch gated. Not wired until a signer is provided.
  *
+ * The team is alerted by the monitors (src/alerts.ts), not from here: once live execution exists it
+ * must report its own outcome.
+ *
  * Kept deliberately minimal; do not extend. Real tx build/retry/verify/partial lives behind
  * the live branch and is gated off until a signer exists.
  */
@@ -13,7 +16,7 @@ import { existsSync } from "node:fs";
 import type { SentryConfig } from "./config.js";
 import type { ResilientRpc } from "./rpc.js";
 import { decodeReserveDetail } from "./decode.js";
-import type { Notifier } from "./notifier.js";
+import type { Alerts } from "./alerts.js";
 import { logger } from "./logger.js";
 
 export interface ExitDecision {
@@ -33,7 +36,7 @@ export class Executor {
   constructor(
     private readonly cfg: SentryConfig,
     private readonly rpc: ResilientRpc,
-    private readonly notifier: Notifier,
+    private readonly alerts: Alerts,
   ) {}
 
   private killed(): boolean {
@@ -46,9 +49,10 @@ export class Executor {
     if ((this.lastFired.get(key) ?? 0) + COOLDOWN_SEC > now) return; // already firing — idempotent
     this.lastFired.set(key, now);
 
-    if (this.killed()) {
+    const killed = this.killed();
+    this.alerts.report("kill_switch", killed, "KILL SWITCH active: Sentry does not execute exits");
+    if (killed) {
       logger.error({ ...d, killSwitch: this.cfg.killSwitchFile }, `KILL SWITCH active — execution halted (${d.detector} ${d.subject})`);
-      await this.notifier.alert(`🛑 KILL SWITCH active — NOT executing exit (${d.category}/${d.detector} ${d.subject})`);
       return;
     }
 
@@ -65,7 +69,6 @@ export class Executor {
       // Scaffolded — gated until a signer is actually provided + reviewed. See docs/EXIT_LAYER.
       logger.error(base, `[${d.category}] LIVE EXIT not yet implemented in this build — refusing to send. ${d.subject}`);
     }
-    await this.notifier.alert(`⚠️ [${d.category}/${d.detector}] EXIT ${d.subject} — ${d.reason} (mode=${this.cfg.mode}, feasible=${feasible})`);
   }
 
   /** Exit-feasibility pre-check: redeem reverts under market/reserve emergency_mode. */

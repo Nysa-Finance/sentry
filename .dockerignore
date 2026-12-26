@@ -1,0 +1,11 @@
+node_modules
+dist
+data
+.env
+.env.*
+*.key
+*.keypair
+*.pem
+keys
+secrets
+.git

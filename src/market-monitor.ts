@@ -1,40 +1,36 @@
 /**
- * Category 1 — MARKET UPDATES (every market_sec). For each market the vault is allocated to,
- * reads the market + ALL its reserves (one batched call; the reserve set is refreshed on a
- * slow cadence, not re-enumerated each cycle). Any leading pause/restriction → Exit our USDC
+ * Category 1 — MARKET UPDATES. For each market the vault is allocated to,
+ * reads the market + ALL its reserves (one batched call; the universe is re-derived on a slow
+ * cadence, not each cycle). Any leading pause/restriction → Exit our USDC
  * from that market. `market_emergency` is exit-impossible → alert only.
  */
-import type { ResilientRpc } from "./rpc.js";
+import type { RawAccount } from "./rpc.js";
 import type { Settings } from "./config.js";
 import type { Universe } from "./universe.js";
-import { refreshMarketReserves } from "./universe.js";
 import { decodeMarket, decodeReserveDetail, type ReserveDetail } from "./decode.js";
 import { appendAnomaly } from "./anomaly-store.js";
 import { catline } from "./catlog.js";
+import type { Alerts } from "./alerts.js";
 import { Executor } from "./executor.js";
-import { logger } from "./logger.js";
+import type { MarketStatus, StatusFile } from "./status.js";
 
 export class MarketMonitor {
   constructor(
     private readonly u: Universe,
-    private readonly rpc: ResilientRpc,
     private readonly s: Settings,
     private readonly exec: Executor,
     private readonly anomaliesPath: string,
-    private readonly klendProgramId: string,
+    private readonly status: StatusFile,
+    private readonly alerts: Alerts,
   ) {}
 
-  async refreshReserves(): Promise<void> {
-    try {
-      this.u.marketReserves = await refreshMarketReserves(this.rpc.primary, this.klendProgramId, this.u.markets);
-    } catch (e) {
-      logger.warn({ err: (e as Error).message }, "market: reserve refresh failed (keeping previous set)");
-    }
+  /** What the next cycle has to read. */
+  addresses(): string[] {
+    return [...this.u.markets, ...[...this.u.marketReserves.values()].flat()];
   }
 
-  async runOnce(): Promise<void> {
-    const allReserves = [...new Set([...this.u.marketReserves.values()].flat())];
-    const accts = await this.rpc.read([...this.u.markets, ...allReserves]);
+  async runOnce(accts: Map<string, RawAccount | null>, now: number): Promise<void> {
+    const entries: Record<string, MarketStatus> = {};
 
     for (const market of this.u.markets) {
       const mraw = accts.get(market);
@@ -45,19 +41,37 @@ export class MarketMonitor {
       }
       const mf = decodeMarket(mraw.data);
       const reserves: ReserveDetail[] = [];
-      for (const addr of this.u.marketReserves.get(market) ?? []) {
+      const addrs = this.u.marketReserves.get(market) ?? [];
+      for (const addr of addrs) {
         const raw = accts.get(addr);
         if (raw) reserves.push(decodeReserveDetail(addr, raw.data));
       }
+      const paused = reserves.filter((r) => r.emergencyMode);
+      const allRead = addrs.length > 0 && reserves.length === addrs.length;
+      entries[market] = {
+        reservePaused: paused.length > 0 ? true : allRead ? false : null,
+        borrowPaused: mf.borrowDisabled,
+        liquidationsPaused: mf.liquidationsDisabled,
+        paused: mf.emergencyMode,
+      };
 
+      const name = mf.name || `Market ${short(market)}`;
+      const alert = (event: string, state: boolean, title: string, detail?: string) => this.alerts.report(`${event}:${market}`, state, `${name}: ${title}`, detail);
+      alert("market_emergency", mf.emergencyMode, "the whole market is PAUSED, withdrawals included");
       if (mf.emergencyMode) {
         catline({ category: "MARKET", event: "market_emergency", subject: short(market), detail: "FROZEN — exit impossible", status: "TRIGGERED" });
         this.anomaly(market, "market_emergency", { marketEmergency: true });
         continue;
       }
 
+      alert("borrow_paused", mf.borrowDisabled, "borrowing is paused");
+      alert("liquidations_disabled", mf.liquidationsDisabled, "liquidations are paused");
+      for (const r of reserves) {
+        this.alerts.report(`reserve_paused:${r.address}`, r.emergencyMode, `${name}: the ${r.symbol} reserve is paused`);
+        this.alerts.report(`reserve_obsolete:${r.address}`, r.status === 1, `${name}: the ${r.symbol} reserve is obsolete (reduce-only)`);
+      }
+
       const reasons: { event: string; detail: string }[] = [];
-      const paused = reserves.filter((r) => r.emergencyMode);
       if (paused.length) reasons.push({ event: "reserve_paused", detail: paused.map((r) => r.symbol).join(",") });
       const obsolete = reserves.filter((r) => r.status === 1);
       if (obsolete.length) reasons.push({ event: "reserve_obsolete", detail: obsolete.map((r) => r.symbol).join(",") });
@@ -76,6 +90,9 @@ export class MarketMonitor {
         }
       }
 
+      const cap = reasons.find((r) => r.event === "withdrawal_cap");
+      if (our) alert("withdrawal_cap", cap !== undefined, "the withdrawal cap is close to our position", cap?.detail);
+
       if (reasons.length === 0) {
         catline({ category: "MARKET", event: "all flags", subject: short(market), detail: `${reserves.length} reserves`, status: "OK" });
         continue;
@@ -86,6 +103,7 @@ export class MarketMonitor {
         await this.exec.exit({ category: "MARKET", detector: r.event, subject: short(market), market, targetReserve: pos.reserve, reason: `${r.event}: ${r.detail}` });
       }
     }
+    this.status.publish("markets", entries, now);
   }
 
   private anomaly(market: string, event: string, evidence: Record<string, unknown>): void {

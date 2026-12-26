@@ -6,6 +6,7 @@ import { LendingMarket, Reserve } from "@kamino-finance/klend-sdk/dist/@codegen/
 import type { ReserveView } from "./types.js";
 
 export interface MarketFlags {
+  name: string; // empty if never set
   admin: string; // lendingMarketOwner
   emergency: string; // emergencyCouncil
   emergencyMode: boolean;
@@ -20,6 +21,7 @@ function bytesToString(bytes: number[]): string {
 export function decodeMarket(data: Buffer): MarketFlags {
   const m = LendingMarket.decode(data);
   return {
+    name: bytesToString(m.name),
     admin: String(m.lendingMarketOwner),
     emergency: String(m.emergencyCouncil),
     emergencyMode: m.emergencyMode !== 0,

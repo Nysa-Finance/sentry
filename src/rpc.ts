@@ -17,6 +17,9 @@ const RESERVE_ACCOUNT_SIZE = 8624n;
 /** Byte offset of Reserve.lendingMarket (8 disc + 8 version + 16 lastUpdate). */
 const RESERVE_LENDING_MARKET_OFFSET = 32n;
 
+/** getMultipleAccounts limit. */
+const MAX_ACCOUNTS_PER_CALL = 100;
+
 export class Rpc {
   private readonly rpc: ReturnType<typeof createSolanaRpc>;
   private readonly commitment: Commitment;
@@ -29,14 +32,16 @@ export class Rpc {
   /** Fetch multiple accounts; missing → null. */
   async getMultiple(addresses: string[]): Promise<Map<string, RawAccount | null>> {
     const out = new Map<string, RawAccount | null>();
-    if (addresses.length === 0) return out;
-    const res = await this.rpc
-      .getMultipleAccounts(addresses.map((a) => address(a)), { encoding: "base64", commitment: this.commitment })
-      .send();
-    res.value.forEach((acc, i) => {
-      const key = addresses[i]!;
-      out.set(key, acc ? { address: key, owner: acc.owner, data: Buffer.from(acc.data[0], "base64") } : null);
-    });
+    for (let i = 0; i < addresses.length; i += MAX_ACCOUNTS_PER_CALL) {
+      const chunk = addresses.slice(i, i + MAX_ACCOUNTS_PER_CALL);
+      const res = await this.rpc
+        .getMultipleAccounts(chunk.map((a) => address(a)), { encoding: "base64", commitment: this.commitment })
+        .send();
+      res.value.forEach((acc, k) => {
+        const key = chunk[k]!;
+        out.set(key, acc ? { address: key, owner: acc.owner, data: Buffer.from(acc.data[0], "base64") } : null);
+      });
+    }
     return out;
   }
 

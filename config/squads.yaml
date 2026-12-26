@@ -1,8 +1,10 @@
 # Squads v4 multisigs to scan for PENDING (proposed-but-not-executed) governance actions
 # that target your monitored Kamino markets. Plug in the example multisig to test live.
 # (Auto-discovery of the controlling multisig is a later step; for now, list it here.)
+# Which market each one governs is read on-chain: the market owner must be the multisig's vault #0.
+# Not listed: Plume Market. Its owner is a single wallet, not a multisig (checked 2026-12-21), so a
+# pause there is never proposed first; the page shows "No multisig".
 poll_interval_sec: 5
-max_lookback: 10          # scan at most the last N transaction indices per multisig
 
 watch:
   - multisig: 4RVvfLq4MkucsA4yHrG1oYmmWn5TT9MCw9TQQdA5D7Vn

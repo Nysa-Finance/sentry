@@ -3,12 +3,9 @@
 # on-chain from the vault address in .env (SENTRY_VAULT).
 
 frequencies:          # seconds
-  market_sec: 4       # Category 1 — market updates
-  price_sec: 8        # Category 2 — oracle / pricing (Scope)
-  counterparty_sec: 5 # Category 3 — counterparty / token controls
-  squads_sec: 4       # pending-governance scan — run at the MARKET cadence (it's the leading,
-                      # actionable counterpart to market_emergency: catch it while still queued)
-  reserve_refresh_sec: 600   # re-enumerate each market's full reserve set (catch new reserves)
+  cycle_sec: 6        # pause between cycles; each one reads every account in a single RPC call, so
+                      # this sets the bill: about $4 a month at 6 s, twice that at 3 s (Alchemy pay as you go)
+  reserve_refresh_sec: 1800  # re-derive the universe (catch new markets and reserves)
   heartbeat_sec: 60   # agent-health heartbeat
 
 universe:

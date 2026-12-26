@@ -3,7 +3,7 @@
  * chain, EVERYTHING monitorable:
  *   - our positions = the reserves the vault is actually allocated to (targetWeight > 0),
  *     their lending markets, and the base mint (our exit targets);
- *   - per market, the FULL reserve set (getProgramAccounts — startup + slow refresh only);
+ *   - per market, the FULL reserve set (getProgramAccounts — startup + slow re-derivation only);
  *   - the collateral tokens = each market's non-base reserves with non-zero size + a Scope
  *     feed (these are the Category-2/3 targets). Zero-exposure reserves are dropped.
  */
@@ -36,12 +36,12 @@ export interface Universe {
   allocationAdmin: string;
   markets: string[];
   marketPosition: Map<string, OurPosition>; // market → our reserve + size
-  marketReserves: Map<string, string[]>; // market → all reserve addresses (slow-refreshed)
+  marketReserves: Map<string, string[]>; // market → all reserve addresses
   collateral: CollateralToken[];
 }
 
-/** Re-enumerate each market's full reserve set (slow cadence — catches newly-added reserves). */
-export async function refreshMarketReserves(rpc: Rpc, klendProgramId: string, markets: string[]): Promise<Map<string, string[]>> {
+/** Each market's full reserve set. */
+async function loadMarketReserves(rpc: Rpc, klendProgramId: string, markets: string[]): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   for (const m of markets) {
     const accts = await rpc.getReservesForMarket(klendProgramId, m);
@@ -81,7 +81,7 @@ export async function buildUniverse(rpc: Rpc, klendProgramId: string, vault: str
   const markets = [...marketPosition.keys()];
 
   // Full reserve set per market, then the collateral tokens (non-base, non-zero, Scope-priced).
-  const marketReserves = await refreshMarketReserves(rpc, klendProgramId, markets);
+  const marketReserves = await loadMarketReserves(rpc, klendProgramId, markets);
   const allReserveAddrs = [...new Set([...marketReserves.values()].flat())];
   const allAccts = await rpc.getMultiple(allReserveAddrs);
   const collateralReserves: ReserveDetail[] = [];
