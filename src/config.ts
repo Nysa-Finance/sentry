@@ -52,9 +52,16 @@ function parseMode(v: string | undefined): RunMode {
   return v === "dry-run" || v === "live" ? v : "observe";
 }
 
+/** Checked here, by name only: the error of a malformed URL quotes it whole, API key included, and ends in the logs. */
+function requireUrl(name: string, url: string): void {
+  if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Error(`${name} is not a valid http(s) URL. Check it in .env.`);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
   const rpcUrl = env.ALCHEMY_RPC_URL ?? env.SENTRY_RPC_URL;
   if (!rpcUrl) throw new Error("No RPC URL set. Add ALCHEMY_RPC_URL to .env (see .env.example).");
+  requireUrl("The primary RPC (ALCHEMY_RPC_URL)", rpcUrl);
+  if (env.SENTRY_RPC_URL_2) requireUrl("SENTRY_RPC_URL_2", env.SENTRY_RPC_URL_2);
   const vault = env.SENTRY_VAULT?.trim();
   if (!vault) throw new Error("No vault set. Add SENTRY_VAULT=<vault address> to .env — the single root input.");
 
