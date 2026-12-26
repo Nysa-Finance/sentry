@@ -15,7 +15,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@kamino-finance/klend-sdk": "^14.0.1",
+    "@kamino-finance/klend-sdk": "^14.1.1",
     "@solana/kit": "^8.3.0",
     "pino": "^9.0.0",
     "yaml": "^2.5.0"
