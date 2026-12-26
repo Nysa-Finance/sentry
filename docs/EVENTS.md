@@ -24,6 +24,16 @@ emergency lands). klend field mapping (SDK codegen, not guessed):
 | `withdrawal_cap` | OUR reserve `depositWithdrawalCap`: residual (`capacity − currentTotal`) `< 1.5 × our position` |
 | `market_emergency` | `LendingMarket.emergencyMode != 0` → **alert only** (exit impossible — redeem reverts) |
 
+### Limits set to 0 — `src/limits-monitor.ts` — **alert only**
+| Event | Trigger (field) |
+|---|---|
+| `deposit_limit_zero` | `Reserve.config.depositLimit == 0` on our reserves, their collateral and the loop markets' reserves |
+| `borrow_limit_zero` | `Reserve.config.borrowLimit == 0` on our reserves and the loop markets' debt reserves |
+
+Closes a market without pausing it: withdrawals and repayments stay open, so it never exits. A collateral
+reserve's borrow limit is always 0 and isn't watched. For the loop markets (`loop_markets` in
+`config/sentry.yaml`) **only** the limits are watched, not pauses, prices or minting.
+
 > **Pending (not implemented):** a `market_emergency` *not yet executed* (queued in the governing
 > multisig) is detected by the **Squads pending-tx scanner** (`src/squads-monitor.ts`, kept as-is):
 > it reads the multisig admin's queued proposals and, if a tx would threaten a monitored market,
@@ -83,10 +93,14 @@ fails doesn't publish, so its `checkedAt` ages. `reserve_obsolete` and `withdraw
 
 ## Telegram (`src/alerts.ts`)
 Every event above, `market_emergency` included, sends one message when it starts, a reminder every 6
-hours while it lasts, and one when it is over: 10 minutes without a trigger, so a value hovering at
+hours while it lasts (not for limits set to 0, which can last for months), and one when it is over: 10 minutes without a trigger, so a value hovering at
 its threshold doesn't spam. Unverified readings never end an alert. Open alerts survive a restart
 (`data/alerts.json`). "Over" means the detector no longer triggers, not that the value recovered:
 `rr_vs_expected` and `suspected_minting` compare with the last 13 h and 6 h, so a lasting change ends there.
 
-Pending governance threats are sent once when proposed and once when approved (with the time they can
+Pending governance threats, a limit going to 0 included, are sent once when proposed and once when approved (with the time they can
 execute), and tried again every cycle until Telegram accepts them. A restart sends the open ones again.
+
+## Watchdog (`src/watchdog.ts`)
+A second process. `sentry_stopped`: a check in `checkedAt` older than 5 minutes, or no readable status
+file → the same Telegram messages as above. It never touches the chain and has no RPC key.

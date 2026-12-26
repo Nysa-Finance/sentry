@@ -5,6 +5,7 @@ import { getAddressEncoder, getAddressDecoder, address } from "@solana/kit";
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { LendingMarket } from "@kamino-finance/klend-sdk/dist/@codegen/klend/accounts/index.js";
 import { DISCRIMINATOR as UPDATE_MARKET } from "@kamino-finance/klend-sdk/dist/@codegen/klend/instructions/updateLendingMarket.js";
+import { DISCRIMINATOR as UPDATE_RESERVE } from "@kamino-finance/klend-sdk/dist/@codegen/klend/instructions/updateReserveConfig.js";
 import type { RawAccount, ResilientRpc } from "../src/rpc.js";
 import type { Universe } from "../src/universe.js";
 import { SquadsMonitor } from "../src/squads-monitor.js";
@@ -22,15 +23,17 @@ const MULTISIG = key(1);
 const GOVERNED = key(2);
 const OTHER = key(3); // owned by a wallet
 
-/** One multisig with one proposal (#1) that sets emergency_mode on GOVERNED; returns what the page gets. */
-async function pausePending(o: { status: number; stale: boolean; value: number; readable?: boolean; telegram?: boolean }) {
+/** One multisig with one proposal (#1) that sets emergency_mode on GOVERNED (or a limit of it, taken as a reserve); returns what the page gets. */
+async function pausePending(o: { status: number; stale: boolean; value: number; readable?: boolean; telegram?: boolean; limit?: { mode: number; watched: boolean } }) {
   const accounts = new Map<string, RawAccount>();
   const put = (a: string, owner: string, data: Buffer) => accounts.set(a, { address: a, owner, data });
 
   put(MULTISIG, SQUADS_PROGRAM, Buffer.concat([Buffer.from([224, 116, 121, 186, 68, 161, 79, 236]), Buffer.alloc(66), u32(0), u64(1), u64(o.stale ? 1 : 0)]));
   put(await deriveProposalPda(MULTISIG, 1n), SQUADS_PROGRAM, Buffer.concat([Buffer.from([26, 94, 189, 187, 116, 136, 53, 33]), Buffer.alloc(40), Buffer.from([o.status]), u64(1)]));
 
-  const args = Buffer.concat([UPDATE_MARKET, u64(1), Buffer.from([o.value]), Buffer.alloc(71)]);
+  const args = o.limit
+    ? Buffer.concat([UPDATE_RESERVE, Buffer.from([o.limit.mode]), u32(8), u64(o.value), Buffer.from([0])])
+    : Buffer.concat([UPDATE_MARKET, u64(1), Buffer.from([o.value]), Buffer.alloc(71)]);
   const message = Buffer.concat([
     Buffer.alloc(3), u32(2), bytes(KLEND), bytes(GOVERNED), // header + static keys
     u32(1), Buffer.from([0]), u32(1), Buffer.from([1]), u32(args.length), args, // one instruction
@@ -55,7 +58,10 @@ async function pausePending(o: { status: number; stale: boolean; value: number; 
     },
   } as unknown as ResilientRpc;
   const universe = { markets: [GOVERNED, OTHER], marketReserves: new Map([[GOVERNED, []], [OTHER, []]]) } as unknown as Universe;
-  const monitor = new SquadsMonitor(rpc, { watch: [{ multisig: MULTISIG, label: "test" }], klendProgramId: KLEND }, universe, new StatusFile(path), new Notifier(o.telegram ? { botToken: "T", chatId: "-100" } : null));
+  const monitor = new SquadsMonitor(rpc, { watch: [{ multisig: MULTISIG, label: "test" }], klendProgramId: KLEND }, universe, new StatusFile(path), new Notifier(o.telegram ? { botToken: "T", chatId: "-100" } : null), () => {
+    const watched = new Set(o.limit?.watched ? [GOVERNED] : []);
+    return { deposit: watched, borrow: watched };
+  });
   const cycle = async () => monitor.runOnce(await rpc.read(monitor.addresses()), 100);
   await cycle();
   const firstCycle = reads.length;
@@ -63,7 +69,7 @@ async function pausePending(o: { status: number; stale: boolean; value: number; 
   expect(reads.length - firstCycle).toBe(1); // …so the read shared by every monitor is the only call
   const { Executed } = PROPOSAL_STATUS;
   const dead = o.status === Executed || (o.stale && o.status === PROPOSAL_STATUS.Active);
-  const threat = !dead && (o.value !== 0 || o.readable === false);
+  const threat = !dead && (o.limit ? o.limit.watched && o.value === 0 : o.value !== 0 || o.readable === false);
   expect(reads.at(-1)!.includes(await deriveProposalPda(MULTISIG, 1n))).toBe(threat); // no threat → no longer read
   const { squads } = JSON.parse(readFileSync(path, "utf8"));
   expect([squads[GOVERNED].noMultisig, squads[OTHER].noMultisig]).toEqual([false, true]);
@@ -93,7 +99,7 @@ describe("Telegram alert for a pending pause", () => {
   const { Active, Approved } = PROPOSAL_STATUS;
   afterEach(() => vi.unstubAllGlobals());
   /** The two cycles of pausePending against a fake Telegram; returns the texts it was asked to deliver. */
-  const sent = async (status: number, value: number, answers: number[]) => {
+  const sent = async (status: number, value: number, answers: number[], limit?: { mode: number; watched: boolean }) => {
     const texts: string[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: { body: string }) => {
       const body = JSON.parse(init.body);
@@ -101,7 +107,7 @@ describe("Telegram alert for a pending pause", () => {
       texts.push(body.text);
       return new Response("{}", { status: answers[texts.length - 1] ?? 200 });
     });
-    await pausePending({ status, stale: false, value, telegram: true });
+    await pausePending({ status, stale: false, value, telegram: true, ...(limit && { limit }) });
     return texts;
   };
   it("is sent once, and says if it can execute", async () => {
@@ -113,5 +119,12 @@ describe("Telegram alert for a pending pause", () => {
   });
   it("isn't sent for the end of a pause", async () => {
     expect(await sent(Active, 0, [])).toEqual([]);
+  });
+  it("is sent for a watched limit going to 0, and only then", async () => {
+    const [DEPOSIT, BORROW] = [8, 9];
+    expect(await sent(Active, 0, [], { mode: DEPOSIT, watched: true })).toEqual([expect.stringContaining("deposits closed (limit set to 0) — proposed")]);
+    expect(await sent(Approved, 0, [], { mode: BORROW, watched: true })).toEqual([expect.stringContaining("borrowing closed (limit set to 0) — approved")]);
+    expect(await sent(Active, 256, [], { mode: DEPOSIT, watched: true })).toEqual([]); // its first byte is 0, the limit isn't
+    expect(await sent(Active, 0, [], { mode: BORROW, watched: false })).toEqual([]);
   });
 });

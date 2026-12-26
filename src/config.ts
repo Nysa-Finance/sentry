@@ -25,11 +25,19 @@ export interface SentryConfig {
   telegram: { botToken: string; chatId: string } | null;
 }
 
+/** A market where Nysa runs a loop but the vault has no funds. */
+export interface LoopMarket {
+  market: string;
+  collateral: string; // reserve
+  debt: string; // reserve
+}
+
 export interface Settings {
   freq: { cycleSec: number; reserveRefreshSec: number; heartbeatSec: number };
   minCollateralUi: number;
   extraReserves: string[]; // OUR reserves to pre-watch even if the vault isn't allocated yet
   collateralAllowlist: Record<string, string[]>; // market → mints to monitor (others ignored)
+  loopMarkets: LoopMarket[]; // only their limits are watched (src/limits-monitor.ts)
   market: { withdrawalCapResidualMult: number };
   price: { rrDropPct: number; minConsecutive: number; maxStalenessSec: number; anchorLookbackSec: number; anchorResolutionSec: number };
   counterparty: { supplyDeviationPct: number; supplyWindowSec: number; supplyMinConsecutive: number };
@@ -44,9 +52,16 @@ function parseMode(v: string | undefined): RunMode {
   return v === "dry-run" || v === "live" ? v : "observe";
 }
 
+/** Checked here, by name only: the error of a malformed URL quotes it whole, API key included, and ends in the logs. */
+function requireUrl(name: string, url: string): void {
+  if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Error(`${name} is not a valid http(s) URL. Check it in .env.`);
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
   const rpcUrl = env.ALCHEMY_RPC_URL ?? env.SENTRY_RPC_URL;
   if (!rpcUrl) throw new Error("No RPC URL set. Add ALCHEMY_RPC_URL to .env (see .env.example).");
+  requireUrl("The primary RPC (ALCHEMY_RPC_URL)", rpcUrl);
+  if (env.SENTRY_RPC_URL_2) requireUrl("SENTRY_RPC_URL_2", env.SENTRY_RPC_URL_2);
   const vault = env.SENTRY_VAULT?.trim();
   if (!vault) throw new Error("No vault set. Add SENTRY_VAULT=<vault address> to .env — the single root input.");
 
@@ -79,6 +94,7 @@ export function loadSettings(root = process.cwd()): Settings {
     minCollateralUi: num(y?.universe?.min_collateral_ui, 1000),
     extraReserves: Array.isArray(y?.universe?.extra_reserves) ? y.universe.extra_reserves.map(String) : [],
     collateralAllowlist: (y?.universe?.collateral_allowlist && typeof y.universe.collateral_allowlist === "object" ? y.universe.collateral_allowlist : {}) as Record<string, string[]>,
+    loopMarkets: (Array.isArray(y?.loop_markets) ? y.loop_markets : []).map((l: any) => ({ market: String(l.market), collateral: String(l.collateral), debt: String(l.debt) })),
     market: { withdrawalCapResidualMult: num(y?.market?.withdrawal_cap_residual_mult, 1.5) },
     price: {
       rrDropPct: num(y?.price?.rr_drop_pct, 3),

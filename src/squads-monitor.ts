@@ -3,7 +3,8 @@
  * that could still execute, decode each VaultTransaction's inner instructions, and flag any klend
  * instruction — critical if it's a hostile mode (emergency/status) touching one of your monitored
  * markets/reserves, with the timelock ETA, sent once to Telegram when proposed and once when
- * approved. Observe-only (dry-run early warning).
+ * approved. A deposit or borrow limit going to 0 is announced the same way, but is no reason to exit.
+ * Observe-only (dry-run early warning).
  *
  * An Approved proposal stays executable however old it is, even once stale (Squads v4,
  * vault_transaction_execute), so the first cycle reads all of them. What a proposal does never
@@ -17,6 +18,7 @@ import { decodeMarket } from "./decode.js";
 import { logger } from "./logger.js";
 import type { Notifier } from "./notifier.js";
 import type { SquadsStatus, StatusFile } from "./status.js";
+import type { LimitTargets } from "./limits-monitor.js";
 import {
   decodeMultisig,
   decodeProposal,
@@ -48,6 +50,8 @@ const THREAT: Record<string, string> = {
   reserve_emergency_mode: "pause of a reserve",
   borrowing_disabled: "borrowing disabled",
   reserve_status: "reserve status change (obsolete or hidden)",
+  deposit_limit: "deposits closed (limit set to 0)",
+  borrow_limit: "borrowing closed (limit set to 0)",
 };
 
 /** Inner instructions; or no program instruction at all; or something that can't be ruled out. */
@@ -84,6 +88,7 @@ export class SquadsMonitor {
     private readonly u: Universe,
     private readonly status: StatusFile,
     private readonly notifier: Notifier,
+    private readonly limits: () => LimitTargets, // changes with the universe
   ) {}
 
   /** What the next cycle has to read. */
@@ -196,7 +201,7 @@ export class SquadsMonitor {
 
       const ixs = contents.get(p.txPda)!;
       // Fully understood and no threat to any Kamino market: its status doesn't matter any more.
-      if (this.contents.has(p.txPda) && ixs !== "unreadable" && (ixs === "harmless" || !ixs.some((ix) => classifyKlendInstruction(ix, this.cfg.klendProgramId).hostile))) this.closed.get(w.multisig)!.add(p.index);
+      if (this.contents.has(p.txPda) && ixs !== "unreadable" && (ixs === "harmless" || !ixs.some((ix) => this.isThreat(ix)))) this.closed.get(w.multisig)!.add(p.index);
       if (!Array.isArray(ixs)) {
         if (ixs === "unreadable") scan.complete = false;
         if (first) logger.info(base, `squads ${w.label} #${p.index} ${statusName}: ${ixs === "harmless" ? "no program instructions" : "NOT READABLE (Batch?)"}`);
@@ -214,6 +219,16 @@ export class SquadsMonitor {
     return scan;
   }
 
+  private isThreat(ix: InnerInstruction): boolean {
+    return classifyKlendInstruction(ix, this.cfg.klendProgramId).hostile || this.closesLimit(ix);
+  }
+
+  /** Sets to 0 a limit we watch. Other reserves have limits that are 0 by design. */
+  private closesLimit(ix: InnerInstruction): boolean {
+    const { closes } = classifyKlendInstruction(ix, this.cfg.klendProgramId);
+    return closes !== null && ix.accounts.some((a) => this.limits()[closes].has(a));
+  }
+
   /** Returns the action if it threatens a monitored market. */
   private checkInstruction(ix: InnerInstruction, scan: Scan, first: boolean, base: { label: string; proposalIndex: string; status: string }, eta: number | null, nowSec: number): string | null {
     const cls = classifyKlendInstruction(ix, this.cfg.klendProgramId);
@@ -222,7 +237,8 @@ export class SquadsMonitor {
 
     const touchesOurs = ix.accounts.some((a) => this.u.marketReserves.has(a) || [...this.u.marketReserves.values()].some((r) => r.includes(a)));
     const critical = cls.hostile && touchesOurs;
-    if (!critical && !first) return null; // a threat is repeated every cycle, the rest is logged once
+    const closesLimit = this.closesLimit(ix);
+    if (!critical && !first) return closesLimit ? cls.label : null; // a threat is repeated every cycle, the rest is logged once
     const etaInSec = eta != null ? eta - nowSec : null;
     const log = critical ? logger.warn.bind(logger) : logger.info.bind(logger);
     log(
@@ -242,6 +258,6 @@ export class SquadsMonitor {
       `PENDING GOVERNANCE [${base.label}] #${base.proposalIndex} ${base.status}: klend ${cls.instruction} (${cls.label})` +
         `${touchesOurs ? " on YOUR market" : ""}${critical ? ` → DRY-RUN EXIT${etaInSec != null ? `, executable in ~${etaInSec}s` : ""}` : ""}`,
     );
-    return critical ? cls.label : null;
+    return critical || closesLimit ? cls.label : null;
   }
 }

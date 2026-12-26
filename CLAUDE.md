@@ -64,8 +64,8 @@ mechanics to implement for live (verified, `docs/RESEARCH/2026-11-30-kvault-with
 reverts on illiquidity). Notifier (`src/notifier.ts`): log + optional Telegram (`TELEGRAM_*`).
 `src/rpc.ts ResilientRpc`: primary + independent secondary, `read` fails over, `confirm` uses the
 secondary. Loops in `index.ts`: graceful shutdown (SIGINT/SIGTERM), heartbeat, reserve-refresh.
-**Still thin/TODO:** live tx send+retry+verify+partial loop, RPC rate-limiting, in-app log
-rotation (currently stdout → delegate to pm2/systemd/logrotate).
+**Still thin/TODO:** live tx send+retry+verify+partial loop, RPC rate-limiting. Logs go to stdout and
+Docker rotates them (`docker-compose.yml`).
 
 ## Config & storage
 - `.env`: `SENTRY_VAULT`, `ALCHEMY_RPC_URL`, `SENTRY_RPC_URL_2` (= `solana.publicnode.com`; ISP
@@ -87,6 +87,8 @@ src/scope.ts      readScopePrice (raw; value 0 ⇒ breaker tripped)
 src/token.ts      mint supply@36, Token-2022 Pausable(26)/DefaultAccountState(6), tokenAccountFrozen@108
 src/detectors/    expected-rr.ts, freeze.ts, supply.ts  (PURE; unit-tested)
 src/market-monitor.ts | price-monitor.ts | counterparty-monitor.ts   (the three loops)
+src/limits-monitor.ts   deposit/borrow limits set to 0, loop markets included (alert only, never exits)
+src/watchdog.ts   separate process: Telegram alert when status.json stops being updated
 src/executor.ts   thin exit (modes, idempotent, kill switch) ; src/notifier.ts (Telegram transport) ; src/alerts.ts (start / 6h reminder / over, data/alerts.json)
 src/catlog.ts     3-category console lines ; src/anomaly-store.ts (pretty JSON) ; src/anchors.ts ; src/supply-store.ts
 src/squads.ts + squads-monitor.ts   pending-tx scanner (kept)

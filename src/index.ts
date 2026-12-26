@@ -4,6 +4,7 @@
  * MARKET / PRICE / TOKEN monitors and to the Squads pending-tx scanner. Modes:
  * observe (default) / dry-run / live. Graceful shutdown, kill switch, heartbeat.
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import { loadConfig, loadSettings, loadSquadsConfig } from "./config.js";
 import { Rpc, ResilientRpc } from "./rpc.js";
 import { buildUniverse } from "./universe.js";
@@ -11,13 +12,13 @@ import { MarketMonitor } from "./market-monitor.js";
 import { PriceMonitor } from "./price-monitor.js";
 import { CounterpartyMonitor } from "./counterparty-monitor.js";
 import { SquadsMonitor } from "./squads-monitor.js";
+import { LimitsMonitor, limitTargets } from "./limits-monitor.js";
 import { Executor } from "./executor.js";
 import { Alerts } from "./alerts.js";
 import { Notifier } from "./notifier.js";
 import { StatusFile } from "./status.js";
 import { logger } from "./logger.js";
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ANOMALIES = "./data/anomalies.json";
 const ANCHORS = "./data/anchors.json";
 const ALERTS = "./data/alerts.json";
@@ -62,10 +63,12 @@ async function main(): Promise<void> {
   const price = new PriceMonitor(universe, rpc, s, executor, ANOMALIES, ANCHORS, status, alerts);
   const counterparty = new CounterpartyMonitor(universe, rpc, s, executor, ANOMALIES, SUPPLY_WINDOW, status, alerts);
 
-  const sq = loadSquadsConfig();
-  const squads = sq.watch.length > 0 ? new SquadsMonitor(rpc, { ...sq, klendProgramId: cfg.klendProgramId }, universe, status, notifier) : null;
+  const limits = new LimitsMonitor(universe, s.loopMarkets, alerts);
 
-  const monitors = Object.entries({ market, price, counterparty, ...(squads && { squads }) });
+  const sq = loadSquadsConfig();
+  const squads = sq.watch.length > 0 ? new SquadsMonitor(rpc, { ...sq, klendProgramId: cfg.klendProgramId }, universe, status, notifier, () => limitTargets(universe, s.loopMarkets)) : null;
+
+  const monitors = Object.entries({ market, price, counterparty, limits, ...(squads && { squads }) });
   /** RPC providers bill per call, not per account: every check shares one read (up to 100 accounts per call). */
   const cycle = async () => {
     const now = Math.floor(Date.now() / 1000);
@@ -82,22 +85,24 @@ async function main(): Promise<void> {
     return;
   }
 
-  let running = true;
+  const stopping = new AbortController();
+  /** Ends at once when Sentry is asked to stop: the slow re-derivation waits half an hour. */
+  const wait = (sec: number) => sleep(sec * 1000, undefined, { signal: stopping.signal }).catch(() => {});
   const stop = (sig: string) => {
     logger.info({ sig }, "graceful shutdown — stopping loops");
-    running = false;
+    stopping.abort();
   };
   process.on("SIGINT", () => stop("SIGINT"));
   process.on("SIGTERM", () => stop("SIGTERM"));
 
   const loop = async (name: string, fn: () => Promise<void>, sec: number) => {
-    while (running) {
+    while (!stopping.signal.aborted) {
       try {
         await fn();
       } catch (e) {
         logger.error({ loop: name, err: (e as Error).message }, `${name} loop cycle failed`);
       }
-      await sleep(sec * 1000);
+      await wait(sec);
     }
   };
 
@@ -106,8 +111,8 @@ async function main(): Promise<void> {
   const refreshLoop = loop(
     "universe-refresh",
     async () => {
-      await sleep(s.freq.reserveRefreshSec * 1000); // just derived at startup
-      if (running) Object.assign(universe, await deriveUniverse());
+      await wait(s.freq.reserveRefreshSec); // just derived at startup
+      if (!stopping.signal.aborted) Object.assign(universe, await deriveUniverse());
     },
     0,
   );
