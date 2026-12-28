@@ -1,0 +1,13 @@
+# The Docker image (by digest) and the Actions (by commit) don't move on their own: Dependabot proposes updates as pull
+# requests, checked by CI. A new major version of Node is not proposed: it needs a planned upgrade.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
