@@ -17,5 +17,4 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
-      # Critical only: klend-sdk brings high ones that have no fix, in packages Sentry never loads.
-      - run: npm audit --omit=dev --audit-level=critical
+      - run: npm audit --audit-level=high
