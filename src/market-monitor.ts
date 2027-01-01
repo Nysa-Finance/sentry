@@ -81,12 +81,15 @@ export class MarketMonitor {
       // Withdrawal cap on OUR reserve: residual < mult × our position ⇒ cap would impede exit.
       const our = reserves.find((r) => r.address === pos.reserve);
       if (our && our.cap.intervalSec > 0n && our.cap.capacity > 0n) {
-        const residual = our.cap.capacity - our.cap.currentTotal;
+        // klend clears the counter only at the first move after the window ends: until then it is stale and counts as 0.
+        const endsAt = our.cap.startedAt + our.cap.intervalSec;
+        const open = BigInt(now) < endsAt;
+        const residual = our.cap.capacity - (open ? our.cap.currentTotal : 0n);
         const mult = this.s.market.withdrawalCapResidualMult;
         // residual < mult × ctokens, in integers: residual·den < ctokens·(mult·den)
         const den = 1000n;
         if (residual * den < pos.ctokens * BigInt(Math.round(mult * 1000))) {
-          reasons.push({ event: "withdrawal_cap", detail: `residual ${residual} < ${mult}×${pos.ctokens}` });
+          reasons.push({ event: "withdrawal_cap", detail: `${amount(residual, our)} can still be withdrawn${open ? ` until ${utcTime(endsAt)}` : ""}, our position is about ${amount(pos.ctokens, our)}` });
         }
       }
 
@@ -112,3 +115,7 @@ export class MarketMonitor {
 }
 
 const short = (a: string) => `${a.slice(0, 6)}…`;
+
+/** 195885055584 → "195,885 USDC". */
+const amount = (units: bigint, r: ReserveDetail) => `${(units / 10n ** BigInt(r.mintDecimals)).toLocaleString("en-US")} ${r.symbol}`;
+const utcTime = (sec: bigint) => `${new Date(Number(sec) * 1000).toISOString().slice(11, 16)} UTC`;

@@ -21,7 +21,7 @@ emergency lands). klend field mapping (SDK codegen, not guessed):
 | `reserve_obsolete` | any reserve `Reserve.config.status == 1` (Obsolete / reduce-only) |
 | `borrow_paused` | `LendingMarket.borrowDisabled != 0` |
 | `liquidations_disabled` | `LendingMarket.priceTriggeredLiquidationDisabled != 0` |
-| `withdrawal_cap` | OUR reserve `depositWithdrawalCap`: residual (`capacity − currentTotal`) `< 1.5 × our position` |
+| `withdrawal_cap` | OUR reserve `depositWithdrawalCap`: residual (`capacity − currentTotal`) `< 1.5 × our position`. Once the window has ended (`lastIntervalStartTimestamp + configIntervalLengthSeconds`), `currentTotal` counts as 0: klend clears it only at the next move |
 | `market_emergency` | `LendingMarket.emergencyMode != 0` → **alert only** (exit impossible — redeem reverts) |
 
 ### Limits set to 0 — `src/limits-monitor.ts` — **alert only**
