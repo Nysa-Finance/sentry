@@ -51,7 +51,7 @@ export interface ReserveDetail {
   emergencyMode: boolean;
   depositLimitZero: boolean;
   borrowLimitZero: boolean;
-  cap: { capacity: bigint; currentTotal: bigint; intervalSec: bigint };
+  cap: { capacity: bigint; currentTotal: bigint; startedAt: bigint; intervalSec: bigint };
   scopeFeed: string;
   priceChain: number[];
   twapChain: number[];
@@ -83,6 +83,7 @@ export function decodeReserveDetail(addr: string, data: Buffer): ReserveDetail {
     cap: {
       capacity: BigInt(cap.configCapacity.toString()),
       currentTotal: BigInt(cap.currentTotal.toString()),
+      startedAt: BigInt(cap.lastIntervalStartTimestamp.toString()),
       intervalSec: BigInt(cap.configIntervalLengthSeconds.toString()),
     },
     scopeFeed: String(sc.priceFeed) === NULL_PK ? "" : String(sc.priceFeed),
