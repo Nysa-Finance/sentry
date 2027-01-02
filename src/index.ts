@@ -6,7 +6,7 @@
  */
 import { setTimeout as sleep } from "node:timers/promises";
 import { loadConfig, loadSettings, loadSquadsConfig } from "./config.js";
-import { Rpc, ResilientRpc } from "./rpc.js";
+import { Rpc, ResilientRpc, type RawAccount } from "./rpc.js";
 import { buildUniverse } from "./universe.js";
 import { MarketMonitor } from "./market-monitor.js";
 import { PriceMonitor } from "./price-monitor.js";
@@ -15,6 +15,8 @@ import { SquadsMonitor } from "./squads-monitor.js";
 import { LimitsMonitor, limitTargets } from "./limits-monitor.js";
 import { Executor } from "./executor.js";
 import { Alerts } from "./alerts.js";
+import { describeChecks, serveCommands } from "./commands.js";
+import { decodeMarket } from "./decode.js";
 import { Notifier } from "./notifier.js";
 import { StatusFile } from "./status.js";
 import { logger } from "./logger.js";
@@ -70,9 +72,10 @@ async function main(): Promise<void> {
 
   const monitors = Object.entries({ market, price, counterparty, limits, ...(squads && { squads }) });
   /** RPC providers bill per call, not per account: every check shares one read (up to 100 accounts per call). */
+  let accts = new Map<string, RawAccount | null>();
   const cycle = async () => {
     const now = Math.floor(Date.now() / 1000);
-    const accts = await rpc.read([...new Set(monitors.flatMap(([, m]) => m.addresses()))]);
+    accts = await rpc.read([...new Set(monitors.flatMap(([, m]) => m.addresses()))]);
     await Promise.all(
       monitors.map(([name, m]) => m.runOnce(accts, now).catch((e: Error) => logger.error({ monitor: name, err: e.message }, `${name} checks failed`))),
     );
@@ -118,10 +121,17 @@ async function main(): Promise<void> {
   );
   const heartbeat = loop("heartbeat", async () => notifier.heartbeat(`alive — mode=${cfg.mode}, ${universe.markets.length} markets, ${universe.collateral.length} tokens`), s.freq.heartbeatSec);
 
+  const marketName = (market: string) => {
+    const raw = accts.get(market);
+    return (raw && decodeMarket(raw.data).name) || `Market ${market.slice(0, 6)}…`;
+  };
+  const checks = () => describeChecks({ universe, settings: s, multisigs: sq.watch.map((w) => w.label), mode: cfg.mode, marketName });
+
   await Promise.all([
     loop("cycle", cycle, s.freq.cycleSec),
     refreshLoop,
     heartbeat,
+    cfg.telegram && serveCommands(cfg.telegram, checks, stopping.signal),
   ]);
 }
 

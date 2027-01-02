@@ -49,8 +49,15 @@ governing multisig(s) to scan.
 ```bash
 node --env-file=.env -e 'fetch(`https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/getUpdates`).then(r=>r.json()).then(r=>console.log(r.result.map(u=>(u.message??u.my_chat_member)?.chat)))'
 ```
-The bot only writes: it doesn't need to be an admin. If the group later becomes a supergroup its id
-changes, and the log says `Telegram refused the message`.
+The bot doesn't need to be an admin. If the group later becomes a supergroup its id changes, and the
+log says `Telegram refused the message`.
+
+`/checks` in the group lists what Sentry is watching at that moment. It is the only command, it
+changes nothing, and it is ignored in any other chat.
+
+To move to another group, add the bot there and send `/checks`: the log (`docker compose logs sentry`)
+shows the group's id. Put it in `.env` and run `docker compose up -d`, which restarts both services with
+the new setting. The command in step 3 doesn't work while Sentry runs, since Sentry reads those messages first.
 
 ## Status file
 After every cycle Sentry writes the last reading of each check to `SENTRY_STATUS_FILE` (default
