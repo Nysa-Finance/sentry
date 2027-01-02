@@ -1,9 +1,9 @@
 /**
  * Telegram command `/checks` — lists what Sentry is watching right now, from the live universe and
- * settings. Read-only, and answered only in the configured group: anyone can write to a bot.
+ * settings. Read-only, and answered only in the configured group (and topic): anyone can write to a bot.
  */
 import { setTimeout as sleep } from "node:timers/promises";
-import type { RunMode, Settings } from "./config.js";
+import type { RunMode, Settings, TelegramConfig } from "./config.js";
 import { logger } from "./logger.js";
 import type { Universe } from "./universe.js";
 
@@ -45,25 +45,27 @@ export function describeChecks({ universe, settings: s, multisigs, mode, marketN
 
 interface Update {
   update_id: number;
-  message?: { message_id: number; text?: string; chat: { id: number } };
+  message?: { message_id: number; message_thread_id?: number | undefined; text?: string; chat: { id: number } };
 }
 
 type Call = (method: string, body: object) => Promise<unknown>;
 
 /** Answers the commands in `updates`; returns the offset that tells Telegram they are done. */
-export async function answer(updates: Update[], chatId: string, text: () => string, call: Call): Promise<number | undefined> {
+export async function answer(updates: Update[], { chatId, topicId }: Omit<TelegramConfig, "botToken">, text: () => string, call: Call): Promise<number | undefined> {
   for (const { message: m } of updates) {
     if (!m || !/^\/checks(@\w+)?(\s|$)/.test(m.text ?? "")) continue;
-    // The id is how to find a new group's TELEGRAM_CHAT_ID (see README).
-    if (String(m.chat.id) !== chatId) logger.info({ chatId: m.chat.id }, "telegram: /checks from a chat that isn't TELEGRAM_CHAT_ID, ignored");
-    else await call("sendMessage", { chat_id: chatId, text: text(), reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
+    // The ids are how to find the settings of a new group or topic (see README).
+    if (String(m.chat.id) !== chatId || (topicId && m.message_thread_id !== topicId))
+      logger.info({ chatId: m.chat.id, topicId: m.message_thread_id }, "telegram: /checks from another chat or topic, ignored");
+    else await call("sendMessage", { chat_id: chatId, message_thread_id: topicId, text: text(), reply_parameters: { message_id: m.message_id, allow_sending_without_reply: true } });
   }
   const last = updates.at(-1);
   return last && last.update_id + 1;
 }
 
 /** Runs until `stop`. A Telegram error is logged and tried again: it never touches the checks. */
-export async function serveCommands({ botToken, chatId }: { botToken: string; chatId: string }, text: () => string, stop: AbortSignal): Promise<void> {
+export async function serveCommands(telegram: TelegramConfig, text: () => string, stop: AbortSignal): Promise<void> {
+  const { botToken, chatId } = telegram;
   const call: Call = async (method, body) => {
     const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
       method: "POST",
@@ -82,7 +84,7 @@ export async function serveCommands({ botToken, chatId }: { botToken: string; ch
       if (!listed) await call("setMyCommands", { commands: [{ command: "checks", description: "What Sentry is checking" }], scope: { type: "chat", chat_id: chatId } });
       listed = true;
       const updates = (await call("getUpdates", { offset, timeout: POLL_SEC, allowed_updates: ["message"] })) as Update[];
-      offset = (await answer(updates, chatId, text, call)) ?? offset;
+      offset = (await answer(updates, telegram, text, call)) ?? offset;
     } catch (e) {
       if (stop.aborted) return;
       logger.warn({ err: (e as Error).message }, "telegram: commands unavailable (non-fatal)");

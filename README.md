@@ -55,9 +55,13 @@ log says `Telegram refused the message`.
 `/checks` in the group lists what Sentry is watching at that moment. It is the only command, it
 changes nothing, and it is ignored in any other chat.
 
-To move to another group, add the bot there and send `/checks`: the log (`docker compose logs sentry`)
-shows the group's id. Put it in `.env` and run `docker compose up -d`, which restarts both services with
-the new setting. The command in step 3 doesn't work while Sentry runs, since Sentry reads those messages first.
+In a group with **topics**, set `TELEGRAM_TOPIC_ID` too: Sentry then writes and answers only in that
+topic, so several bots can share the group. If the topic is deleted or closed, alerts go to the General topic.
+
+To move to another group or topic, add the bot there, send `/checks` in it, and read both ids in the log
+(`docker compose logs sentry`). Put them in `.env` and run `docker compose up -d`, which restarts both
+services with the new settings. Turning topics on changes the id of a small group, so do that first. The
+command in step 3 doesn't work while Sentry runs, since Sentry reads those messages first.
 
 ## Status file
 After every cycle Sentry writes the last reading of each check to `SENTRY_STATUS_FILE` (default
