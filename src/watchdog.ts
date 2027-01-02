@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Alerts } from "./alerts.js";
-import { loadSquadsConfig } from "./config.js";
+import { loadSquadsConfig, loadTelegram } from "./config.js";
 import { logger } from "./logger.js";
 import { Notifier } from "./notifier.js";
 import { STATUS_LOOPS } from "./status.js";
@@ -26,9 +26,10 @@ export function stoppedChecks(path: string, expected: readonly string[], nowSec:
 }
 
 async function main(): Promise<void> {
-  const { TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_CHAT_ID: chatId, SENTRY_STATUS_FILE: path = "./data/status.json" } = process.env;
-  if (!botToken || !chatId) logger.warn("watchdog: Telegram isn't configured, a stop is only logged");
-  const alerts = new Alerts(new Notifier(botToken && chatId ? { botToken, chatId } : null), "/tmp/watchdog-alerts.json");
+  const path = process.env.SENTRY_STATUS_FILE ?? "./data/status.json";
+  const telegram = loadTelegram();
+  if (!telegram) logger.warn("watchdog: Telegram isn't configured, a stop is only logged");
+  const alerts = new Alerts(new Notifier(telegram), "/tmp/watchdog-alerts.json");
   const expected = STATUS_LOOPS.filter((check) => check !== "squads" || loadSquadsConfig().watch.length > 0);
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(0));
 

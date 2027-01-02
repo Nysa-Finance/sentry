@@ -22,7 +22,13 @@ export interface SentryConfig {
   killSwitchFile: string; // presence of this file halts all executions
   statusFile: string; // last reading of every check, for the public page (src/status.ts)
   klendProgramId: string;
-  telegram: { botToken: string; chatId: string } | null;
+  telegram: TelegramConfig | null;
+}
+
+export interface TelegramConfig {
+  botToken: string;
+  chatId: string;
+  topicId?: number | undefined; // in a group with topics: the only one Sentry writes in and answers from
 }
 
 /** A market where Nysa runs a loop but the vault has no funds. */
@@ -57,6 +63,12 @@ function requireUrl(name: string, url: string): void {
   if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) throw new Error(`${name} is not a valid http(s) URL. Check it in .env.`);
 }
 
+/** null = Telegram isn't configured. */
+export function loadTelegram(env: NodeJS.ProcessEnv = process.env): TelegramConfig | null {
+  const { TELEGRAM_BOT_TOKEN: botToken, TELEGRAM_CHAT_ID: chatId, TELEGRAM_TOPIC_ID: topic } = env;
+  return botToken && chatId ? { botToken, chatId, topicId: Number(topic) || undefined } : null;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
   const rpcUrl = env.ALCHEMY_RPC_URL ?? env.SENTRY_RPC_URL;
   if (!rpcUrl) throw new Error("No RPC URL set. Add ALCHEMY_RPC_URL to .env (see .env.example).");
@@ -64,8 +76,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
   if (env.SENTRY_RPC_URL_2) requireUrl("SENTRY_RPC_URL_2", env.SENTRY_RPC_URL_2);
   const vault = env.SENTRY_VAULT?.trim();
   if (!vault) throw new Error("No vault set. Add SENTRY_VAULT=<vault address> to .env — the single root input.");
-
-  const telegram = env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID ? { botToken: env.TELEGRAM_BOT_TOKEN, chatId: env.TELEGRAM_CHAT_ID } : null;
 
   return {
     rpcUrl,
@@ -77,7 +87,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): SentryConfig {
     killSwitchFile: env.SENTRY_KILL_SWITCH_FILE ?? "./data/KILL",
     statusFile: env.SENTRY_STATUS_FILE ?? "./data/status.json",
     klendProgramId: env.SENTRY_KLEND_PROGRAM_ID ?? KLEND_PROGRAM_ID_DEFAULT,
-    telegram,
+    telegram: loadTelegram(env),
   };
 }
 
